@@ -188,20 +188,39 @@ export const playRegroupChime = () => playChime('regroup');
 // background processes and prevent WebSocket/GPS sleep when an audio track is active.
 const SILENT_AUDIO_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 let silentAudioEl: HTMLAudioElement | null = null;
-let keepAliveStarted = false;
+const activeKeepAliveSources = new Set<string>();
+let keepAliveWatchdogId: ReturnType<typeof setInterval> | null = null;
 
-export function enableBackgroundKeepAlive() {
+function startKeepAliveWatchdog() {
+  if (keepAliveWatchdogId !== null || typeof window === 'undefined') return;
+  // Periodic watchdog: revives keep-alive audio if interrupted by an incoming phone call or GPS voice prompt
+  keepAliveWatchdogId = setInterval(() => {
+    if (activeKeepAliveSources.size > 0 && silentAudioEl && silentAudioEl.paused) {
+      silentAudioEl.play().catch(() => {});
+    }
+  }, 10000);
+}
+
+function stopKeepAliveWatchdog() {
+  if (keepAliveWatchdogId !== null) {
+    clearInterval(keepAliveWatchdogId);
+    keepAliveWatchdogId = null;
+  }
+}
+
+export function enableBackgroundKeepAlive(sourceId: string = 'gesture') {
   if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
   // In native Android APKs, ThrottleLogKeepAliveService handles background execution
   // with PARTIAL_WAKE_LOCK and foreground location. Web Audio keep-alive is redundant.
   if (Capacitor.isNativePlatform()) return;
   try {
+    activeKeepAliveSources.add(sourceId);
     if (!silentAudioEl) {
       silentAudioEl = new Audio(SILENT_AUDIO_URI);
       silentAudioEl.loop = true;
-      silentAudioEl.volume = 0.001;
+      silentAudioEl.volume = 0.005;
     }
-    keepAliveStarted = true;
+    startKeepAliveWatchdog();
     const playPromise = silentAudioEl.play();
     if (playPromise) {
       playPromise.catch(() => {});
@@ -209,11 +228,14 @@ export function enableBackgroundKeepAlive() {
   } catch {}
 }
 
-export function disableBackgroundKeepAlive() {
+export function disableBackgroundKeepAlive(sourceId: string = 'gesture') {
   try {
-    keepAliveStarted = false;
-    if (silentAudioEl) {
-      silentAudioEl.pause();
+    activeKeepAliveSources.delete(sourceId);
+    if (activeKeepAliveSources.size === 0) {
+      stopKeepAliveWatchdog();
+      if (silentAudioEl) {
+        silentAudioEl.pause();
+      }
     }
   } catch {}
 }
@@ -221,7 +243,7 @@ export function disableBackgroundKeepAlive() {
 // Automatically bind keep-alive on the first touch or click (Web PWA only; skipped on native APK)
 if (typeof window !== 'undefined' && !Capacitor.isNativePlatform()) {
   const handleFirstUserGesture = () => {
-    enableBackgroundKeepAlive();
+    enableBackgroundKeepAlive('gesture');
     window.removeEventListener('touchstart', handleFirstUserGesture);
     window.removeEventListener('click', handleFirstUserGesture);
   };
@@ -229,26 +251,24 @@ if (typeof window !== 'undefined' && !Capacitor.isNativePlatform()) {
   window.addEventListener('click', handleFirstUserGesture, { once: true });
 
   const resumeAudioKeepAlive = () => {
-    if (keepAliveStarted && silentAudioEl && silentAudioEl.paused) {
-      silentAudioEl.play().catch(() => {});
+    if (activeKeepAliveSources.size > 0) {
+      startKeepAliveWatchdog();
+      if (silentAudioEl && silentAudioEl.paused) {
+        silentAudioEl.play().catch(() => {});
+      }
     }
     if (audioCtx && audioCtx.state === 'suspended') {
       audioCtx.resume().catch(() => {});
     }
   };
 
-  // Re-engage silent keep-alive stream when switching back from Spotify, Calls, or Google Maps
+  // Re-engage silent keep-alive stream when switching back from Spotify, Calls, Google Maps, or bfcache
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       resumeAudioKeepAlive();
     }
   });
   window.addEventListener('focus', resumeAudioKeepAlive);
-
-  // Periodic watchdog: revives keep-alive audio if interrupted by an incoming phone call or GPS voice prompt
-  setInterval(() => {
-    if (keepAliveStarted && silentAudioEl && silentAudioEl.paused) {
-      silentAudioEl.play().catch(() => {});
-    }
-  }, 10000);
+  window.addEventListener('pageshow', resumeAudioKeepAlive);
+  window.addEventListener('pagehide', stopKeepAliveWatchdog);
 }

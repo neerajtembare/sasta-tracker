@@ -112,6 +112,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
       triggerHaptic([60, 40, 60]);
       setGistIdInput(res.gistId);
       setConfig(getCloudSyncConfig());
+      if (onRidesUpdated) onRidesUpdated();
       setStatusMessage({
         type: 'success',
         text: `Successfully backed up ${res.count} rides to your private Gist!`,

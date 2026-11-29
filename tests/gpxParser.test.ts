@@ -134,3 +134,30 @@ test('exportAnalysisToGPX preserves recorded <gpxtpx:lean> angles across Garage 
   const reParsed = parseGPX(reExported);
   assert.ok(reParsed.maxEstimatedLean >= 25, `Expected preserved lean >= 25 deg, got ${reParsed.maxEstimatedLean}`);
 });
+
+test('calculateHysteresisElevation does not bridge null gaps into phantom climbs', () => {
+  // Flat stretch at 100m, missing barometer/DEM data (null), then flat stretch at 500m -> 0 gain/loss
+  const gapped = [100, 100, 100, null, null, 500, 500, 500];
+  const res = calculateHysteresisElevation(gapped, 2.5);
+  assert.equal(res.gain, 0);
+  assert.equal(res.loss, 0);
+});
+
+test('parseGPX excludes isolated 1-point speed spikes from top speedTraps', () => {
+  const gpx = `<?xml version="1.0" encoding="UTF-8"?>
+  <gpx version="1.1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2">
+    <trk><name>Spike Trap Filter</name><trkseg>
+      <trkpt lat="18.5000" lon="73.8000"><ele>550</ele><time>2026-09-19T06:00:00Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:speed>15.0</gpxtpx:speed></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="18.5002" lon="73.8000"><ele>550</ele><time>2026-09-19T06:00:02Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:speed>15.0</gpxtpx:speed></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="18.5004" lon="73.8000"><ele>550</ele><time>2026-09-19T06:00:04Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:speed>45.0</gpxtpx:speed></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="18.5006" lon="73.8000"><ele>550</ele><time>2026-09-19T06:00:06Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:speed>16.0</gpxtpx:speed></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="18.5008" lon="73.8000"><ele>550</ele><time>2026-09-19T06:00:08Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:speed>20.0</gpxtpx:speed></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="18.5010" lon="73.8000"><ele>550</ele><time>2026-09-19T06:00:10Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:speed>21.0</gpxtpx:speed></gpxtpx:TrackPointExtension></extensions></trkpt>
+    </trkseg></trk>
+  </gpx>`;
+
+  const analysis = parseGPX(gpx);
+  assert.ok(analysis.speedTraps.length >= 1);
+  // Real sustained ~75.6 km/h run should beat the isolated 162 km/h 1-point glitch
+  assert.ok(analysis.speedTraps[0].speedKmh < 90, `Isolated spike should not top speedTraps: ${analysis.speedTraps[0].speedKmh}`);
+});

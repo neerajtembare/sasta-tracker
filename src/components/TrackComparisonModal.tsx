@@ -3,7 +3,8 @@ import L from 'leaflet';
 import { RideAnalysis, AppTheme, TrackPoint } from '../types';
 import { parseGPX } from '../utils/gpxParser';
 import { getGarageRides } from '../utils/storage';
-import { formatDurationSummary } from '../utils/units';
+import { formatDurationSummary, escapeHtml } from '../utils/units';
+import { applyBaseMapTileLayer } from '../utils/mapTiles';
 import {
   SAMPLE_GPX_DATA,
   SAMPLE_GPX_NAME
@@ -173,11 +174,7 @@ export const TrackComparisonModal: React.FC<TrackComparisonModalProps> = ({
         attributionControl: false,
       }).setView([18.5204, 73.8567], 12);
 
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap',
-        className: isLight ? '' : 'dark-map-tiles',
-      }).addTo(map);
+      applyBaseMapTileLayer(map, isLight ? 'osm' : 'dark');
       mapInstanceRef.current = map;
     }
 
@@ -211,7 +208,7 @@ export const TrackComparisonModal: React.FC<TrackComparisonModalProps> = ({
         weight: 4,
         opacity: 0.9,
       }).addTo(map);
-      polyline1Ref.current.bindTooltip(`Baseline: ${analysis1.name}`, { sticky: true });
+      polyline1Ref.current.bindTooltip(`Baseline: ${escapeHtml(analysis1.name)}`, { sticky: true });
       coords1.forEach(c => bounds.extend(c));
     }
 
@@ -224,7 +221,7 @@ export const TrackComparisonModal: React.FC<TrackComparisonModalProps> = ({
         opacity: 0.9,
         dashArray: '6, 6',
       }).addTo(map);
-      polyline2Ref.current.bindTooltip(`Ghost: ${analysis2.name}`, { sticky: true });
+      polyline2Ref.current.bindTooltip(`Ghost: ${escapeHtml(analysis2.name)}`, { sticky: true });
       coords2.forEach(c => bounds.extend(c));
     }
 
@@ -248,38 +245,42 @@ export const TrackComparisonModal: React.FC<TrackComparisonModalProps> = ({
     if (!mapInstanceRef.current) return;
     const map = mapInstanceRef.current;
 
-    // Marker 1 (Cyan)
+    // Marker 1 (Cyan) — static icon created once, only moved on playback frames
     if (currentPt1) {
       const pos: L.LatLngTuple = [currentPt1.lat, currentPt1.lon];
-      const icon1 = L.divIcon({
-        className: 'marker-ride-1',
-        html: `<div style="width:24px; height:24px; border-radius:50%; background:#00f0ff; border:3px solid #000; box-shadow:0 0 10px #00f0ff; display:flex; align-items:center; justify-content:center; color:#000; font-size:10px; font-weight:900;">1</div>`,
-        iconSize: [24, 24],
-        iconAnchor: [12, 12],
-      });
       if (!marker1Ref.current) {
+        const icon1 = L.divIcon({
+          className: 'marker-ride-1',
+          html: `<div style="width:24px; height:24px; border-radius:50%; background:#00f0ff; border:3px solid #000; box-shadow:0 0 10px #00f0ff; display:flex; align-items:center; justify-content:center; color:#000; font-size:10px; font-weight:900;">1</div>`,
+          iconSize: [24, 24],
+          iconAnchor: [12, 12],
+        });
         marker1Ref.current = L.marker(pos, { icon: icon1 }).addTo(map);
       } else {
-        marker1Ref.current.setIcon(icon1);
         marker1Ref.current.setLatLng(pos);
       }
+    } else if (marker1Ref.current) {
+      marker1Ref.current.remove();
+      marker1Ref.current = null;
     }
 
-    // Marker 2 (Yellow)
+    // Marker 2 (Yellow) — static icon created once, only moved on playback frames
     if (currentPt2) {
       const pos: L.LatLngTuple = [currentPt2.lat, currentPt2.lon];
-      const icon2 = L.divIcon({
-        className: 'marker-ride-2',
-        html: `<div style="width:24px; height:24px; border-radius:50%; background:#ffe600; border:3px solid #000; box-shadow:0 0 10px #ffe600; display:flex; align-items:center; justify-content:center; color:#000; font-size:10px; font-weight:900;">2</div>`,
-        iconSize: [24, 24],
-        iconAnchor: [12, 12],
-      });
       if (!marker2Ref.current) {
+        const icon2 = L.divIcon({
+          className: 'marker-ride-2',
+          html: `<div style="width:24px; height:24px; border-radius:50%; background:#ffe600; border:3px solid #000; box-shadow:0 0 10px #ffe600; display:flex; align-items:center; justify-content:center; color:#000; font-size:10px; font-weight:900;">2</div>`,
+          iconSize: [24, 24],
+          iconAnchor: [12, 12],
+        });
         marker2Ref.current = L.marker(pos, { icon: icon2 }).addTo(map);
       } else {
-        marker2Ref.current.setIcon(icon2);
         marker2Ref.current.setLatLng(pos);
       }
+    } else if (marker2Ref.current) {
+      marker2Ref.current.remove();
+      marker2Ref.current = null;
     }
   }, [currentPt1, currentPt2]);
 

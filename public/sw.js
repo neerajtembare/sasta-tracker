@@ -1,5 +1,5 @@
 // ThrottleLog — Offline Service Worker with Map Tile Caching
-const CACHE_NAME = 'throttlelog-v6';
+const CACHE_NAME = 'throttlelog-v7';
 const TILE_CACHE_NAME = 'throttlelog-map-tiles-v3';
 const MAX_TILES = 1500;
 
@@ -13,6 +13,14 @@ const STATIC_ASSETS = [
   '/icon-maskable-512.png',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
 ];
+
+function isTrustedAssetUrl(url) {
+  return (
+    url.origin === location.origin ||
+    url.hostname === 'unpkg.com' ||
+    url.hostname.endsWith('.unpkg.com')
+  );
+}
 
 // Helper to determine if a URL is a map tile
 function isMapTileUrl(url) {
@@ -46,28 +54,35 @@ function trimTileCache() {
   return trimPromise;
 }
 
-// Install event: cache core shell assets
+// Install event: cache each core shell asset independently so a CDN hiccup never aborts local app caching
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => {
-      return cache.addAll(STATIC_ASSETS).catch(err => {
-        console.warn('SW pre-cache error (non-fatal):', err);
-      });
-    })
+    caches.open(CACHE_NAME).then(cache =>
+      Promise.allSettled(
+        STATIC_ASSETS.map(asset =>
+          cache.add(asset).catch(err => {
+            console.warn('SW pre-cache warning for', asset, err);
+          })
+        )
+      )
+    )
   );
   self.skipWaiting();
 });
 
-// Activate event: clean up stale older caches (keeping tile cache intact)
+// Activate event: clean up stale older caches and bound tile cache size across SW restarts
 self.addEventListener('activate', event => {
   event.waitUntil(
-    caches.keys().then(keys => {
-      return Promise.all(
-        keys
-          .filter(key => key !== CACHE_NAME && key !== TILE_CACHE_NAME)
-          .map(key => caches.delete(key))
-      );
-    })
+    Promise.all([
+      caches.keys().then(keys =>
+        Promise.all(
+          keys
+            .filter(key => key !== CACHE_NAME && key !== TILE_CACHE_NAME)
+            .map(key => caches.delete(key))
+        )
+      ),
+      trimTileCache(),
+    ])
   );
   self.clients.claim();
 });
@@ -94,6 +109,7 @@ self.addEventListener('message', event => {
 });
 
 let tileFetchCounter = 0;
+let hasTrimmedOnWakeup = false;
 
 // Fetch event
 self.addEventListener('fetch', event => {
@@ -117,9 +133,10 @@ self.addEventListener('fetch', event => {
         try {
           const networkResponse = await fetch(event.request);
           if (networkResponse && (networkResponse.status === 200 || networkResponse.type === 'opaque')) {
-            cache.put(event.request, networkResponse.clone()).catch(() => {});
+            await cache.put(event.request, networkResponse.clone()).catch(() => {});
             tileFetchCounter++;
-            if (tileFetchCounter % 50 === 0) {
+            if (!hasTrimmedOnWakeup || tileFetchCounter % 10 === 0) {
+              hasTrimmedOnWakeup = true;
               trimTileCache();
             }
           }
@@ -153,7 +170,7 @@ self.addEventListener('fetch', event => {
           return networkResponse;
         })
         .catch(async () => {
-          const cachedPage = await caches.match(event.request);
+          const cachedPage = await caches.match(event.request, { ignoreSearch: true });
           if (cachedPage) return cachedPage;
           const cachedShell = (await caches.match('/index.html')) || (await caches.match('/'));
           return cachedShell || new Response('Offline', { status: 503, statusText: 'Offline' });
@@ -168,11 +185,7 @@ self.addEventListener('fetch', event => {
       if (cachedResponse) {
         fetch(event.request)
           .then(networkResponse => {
-            if (
-              networkResponse &&
-              networkResponse.status === 200 &&
-              (url.origin === location.origin || url.hostname.includes('unpkg.com'))
-            ) {
+            if (networkResponse && networkResponse.status === 200 && isTrustedAssetUrl(url)) {
               caches.open(CACHE_NAME).then(cache => {
                 cache.put(event.request, networkResponse).catch(() => {});
               });
@@ -184,11 +197,7 @@ self.addEventListener('fetch', event => {
 
       return fetch(event.request)
         .then(networkResponse => {
-          if (
-            networkResponse &&
-            networkResponse.status === 200 &&
-            (url.origin === location.origin || url.hostname.includes('unpkg.com'))
-          ) {
+          if (networkResponse && networkResponse.status === 200 && isTrustedAssetUrl(url)) {
             const clone = networkResponse.clone();
             caches.open(CACHE_NAME).then(cache => {
               cache.put(event.request, clone).catch(() => {});

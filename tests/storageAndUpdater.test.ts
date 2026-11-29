@@ -10,6 +10,7 @@ import {
   getGarageRides,
   deleteGarageRide,
   clearAllGarageRides,
+  importGarageBackup,
   setGaragePin,
   hasGaragePin,
   getGaragePin,
@@ -140,5 +141,36 @@ test('getBikeLifetimeStats tracks short ride Saddle Time in exact seconds for co
   assert.equal(stats.totalDurationSeconds, 720);
   assert.equal(stats.totalMovingSeconds, 615);
   assert.equal(formatDurationSummary(stats.totalDurationSeconds), '12m');
+  clearAllGarageRides();
+});
+
+test('importGarageBackup merges valid rides, ignores malformed items, and persists to mirror', () => {
+  resetTestEnvironment();
+  clearAllGarageRides();
+
+  const existing = saveRideToGarage({
+    name: 'Existing Ride',
+    distanceKm: 18,
+    maxSpeedKmh: 72,
+    gpxContent: '<gpx/>',
+    createdAt: 1700000000000,
+  });
+
+  const merged = importGarageBackup([
+    { invalid: true },
+    {
+      id: 'backup-ride-1',
+      name: 'Imported Lavasa Loop',
+      distanceKm: 54.2,
+      maxSpeedKmh: 96,
+      gpxContent: '<gpx><trk/></gpx>',
+      createdAt: 1700005000000,
+    },
+  ]);
+
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].id, 'backup-ride-1');
+  assert.equal(merged[1].id, existing.id);
+  assert.equal(getGarageRides().length, 2);
   clearAllGarageRides();
 });

@@ -1,6 +1,6 @@
 import React from 'react';
 import { RideAnalysis, AppTheme, UnitSystem } from '../types';
-import { formatDurationSummary } from '../utils/units';
+import { formatDurationSummary, formatSafeTime, parseSafeTimestampMs } from '../utils/units';
 import { 
   Edit3,
   Clock,
@@ -18,15 +18,17 @@ import {
   Moon,
 } from 'lucide-react';
 
+export interface HeroScrubPoint {
+  speedKmh: number;
+  elev: number | null;
+  bearing: number | null;
+  distKm: number;
+  lean: number;
+}
+
 interface HeroTelemetryProps {
   analysis: RideAnalysis;
-  activeScrubPoint?: {
-    speedKmh: number;
-    elev: number | null;
-    bearing: number | null;
-    distKm: number;
-    lean: number;
-  } | null;
+  activeScrubPoint?: HeroScrubPoint | null;
   onEditRideName?: () => void;
   onOpenStops?: () => void;
   onOpenShare?: () => void;
@@ -54,21 +56,18 @@ export const HeroTelemetry: React.FC<HeroTelemetryProps> = ({
 }) => {
   const isLight = theme === 'light';
 
-  const startTimeStr = analysis.startTime 
-    ? new Date(analysis.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : '—';
+  const startTimeStr = formatSafeTime(analysis.startTime);
 
-  const endTimeStr = analysis.endTime 
-    ? new Date(analysis.endTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : '—';
+  const endTimeStr = formatSafeTime(analysis.endTime);
 
   const stoppedSec = Math.max(0, analysis.totalDurationSeconds - analysis.movingTimeSeconds);
   const stoppedMins = Math.round(stoppedSec / 60);
 
   // Time of day condition badge
   const getTimeOfDayBadge = (isoDateStr: string | null) => {
-    if (!isoDateStr) return null;
-    const d = new Date(isoDateStr);
+    const ms = parseSafeTimestampMs(isoDateStr);
+    if (ms === null) return null;
+    const d = new Date(ms);
     const hours = d.getHours();
     const mins = d.getMinutes();
     const timeNum = hours + mins / 60;

@@ -126,118 +126,240 @@ export function saveCloudSyncConfig(config: Partial<GistSyncConfig>): GistSyncCo
 }
 
 /**
- * Push current Garage rides to rider's private GitHub Gist
+ * Extracts and parses the backup file from a GitHub Gist response, fetching `raw_url`
+ * if GitHub truncated `content` (> ~1MB backup files).
+ */
+async function readRidesFromGistPayload(gistJson: any, token: string): Promise<any[] | null> {
+  const backupFile =
+    gistJson?.files &&
+    (gistJson.files['throttlelog_garage.json'] || gistJson.files['sasta_tracker_garage.json']);
+  if (!backupFile) return null;
+
+  let rawContent: string = typeof backupFile.content === 'string' ? backupFile.content : '';
+  if (backupFile.truncated && backupFile.raw_url) {
+    const rawRes = await fetch(backupFile.raw_url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    if (rawRes.ok) {
+      rawContent = await rawRes.text();
+    }
+  }
+  if (!rawContent.trim()) return null;
+
+  const parsed = JSON.parse(rawContent);
+  const rides = Array.isArray(parsed) ? parsed : parsed?.rides;
+  return Array.isArray(rides) ? rides : null;
+}
+
+/**
+ * Merges remote cloud rides with local rides by `id`, preserving all unique rides from both sides
+ * and preferring newer/local edits on overlapping IDs without wiping un-synced devices.
+ */
+export function mergeCloudAndLocalRides(localRides: SavedRide[], remoteRides: any[]): {
+  merged: SavedRide[];
+  remoteOnlyRides: any[];
+} {
+  const localIds = new Set(localRides.map(r => r.id));
+  const remoteOnlyRides: any[] = [];
+  const mergedMap = new Map<string, SavedRide>();
+
+  for (const r of remoteRides) {
+    if (!r || typeof r !== 'object' || !r.id || !r.name || !r.gpxContent) continue;
+    if (!localIds.has(String(r.id))) {
+      remoteOnlyRides.push(r);
+    }
+    mergedMap.set(String(r.id), r as SavedRide);
+  }
+
+  for (const local of localRides) {
+    mergedMap.set(local.id, local);
+  }
+
+  const getSortTs = (ride: SavedRide) => {
+    if (ride.createdAt && !isNaN(ride.createdAt)) return ride.createdAt;
+    if (ride.date) {
+      const parsed = Date.parse(ride.date);
+      if (!isNaN(parsed)) return parsed;
+    }
+    return 0;
+  };
+
+  const merged = Array.from(mergedMap.values()).sort((a, b) => getSortTs(b) - getSortTs(a));
+  return { merged, remoteOnlyRides };
+}
+
+let inFlightPushPromise: Promise<{ success: boolean; gistId: string; count: number; error?: string }> | null = null;
+let autoSyncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Push current Garage rides to rider's private GitHub Gist after safely merging any remote rides
+ * added by other devices. Serializes overlapping push requests so auto-sync bursts never race.
  */
 export async function pushGarageToGist(
   customToken?: string,
   customGistId?: string
 ): Promise<{ success: boolean; gistId: string; count: number; error?: string }> {
-  const config = getCloudSyncConfig();
-  const token = (customToken || config.token).trim();
-  let gistId = (customGistId || config.gistId).trim();
-
-  if (!token) {
-    return { success: false, gistId, count: 0, error: 'GitHub Personal Access Token is required.' };
+  if (inFlightPushPromise) {
+    await inFlightPushPromise.catch(() => {});
   }
 
-  const rides = getGarageRides();
-  const payload = {
-    app: 'ThrottleLog',
-    version: '1.0.0',
-    exportTimestamp: new Date().toISOString(),
-    rideCount: rides.length,
-    rides,
+  const runPush = async (): Promise<{ success: boolean; gistId: string; count: number; error?: string }> => {
+    const config = getCloudSyncConfig();
+    const token = (customToken || config.token).trim();
+    const gistId = (customGistId || config.gistId).trim();
+
+    if (!token) {
+      return { success: false, gistId, count: 0, error: 'GitHub Personal Access Token is required.' };
+    }
+
+    let rides = getGarageRides();
+    const nowFormatted = new Date().toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    try {
+      if (gistId) {
+        // Pull & union-merge existing remote Gist rides first so another device's rides are never wiped
+        let remoteEtag: string | null = null;
+        const preCheckRes = await fetch(`https://api.github.com/gists/${gistId}`, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${token}`,
+            'X-GitHub-Api-Version': '2022-11-28',
+          },
+        });
+
+        if (!preCheckRes.ok) {
+          const errJson = await preCheckRes.json().catch(() => ({}));
+          throw new Error(errJson.message || `GitHub API error (${preCheckRes.status})`);
+        }
+
+        remoteEtag = preCheckRes.headers?.get?.('etag') || null;
+        const remoteJson = await preCheckRes.json();
+        const remoteRides = await readRidesFromGistPayload(remoteJson, token);
+        if (remoteRides && remoteRides.length > 0) {
+          const { merged, remoteOnlyRides } = mergeCloudAndLocalRides(rides, remoteRides);
+          rides = merged;
+          if (remoteOnlyRides.length > 0) {
+            rides = importGarageBackup(remoteOnlyRides);
+          }
+        }
+
+        const payload = {
+          app: 'ThrottleLog',
+          version: '1.0.0',
+          exportTimestamp: new Date().toISOString(),
+          rideCount: rides.length,
+          rides,
+        };
+
+        const patchHeaders: Record<string, string> = {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${token}`,
+          'X-GitHub-Api-Version': '2022-11-28',
+        };
+        if (remoteEtag) {
+          patchHeaders['If-Match'] = remoteEtag;
+        }
+
+        const res = await fetch(`https://api.github.com/gists/${gistId}`, {
+          method: 'PATCH',
+          headers: patchHeaders,
+          body: JSON.stringify({
+            description: `ThrottleLog Motorcycle Garage Backup (${rides.length} rides) — ${nowFormatted}`,
+            files: {
+              'throttlelog_garage.json': {
+                content: JSON.stringify(payload, null, 2),
+              },
+            },
+          }),
+        });
+
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(
+            res.status === 412
+              ? 'Cloud Gist changed concurrently on another device. Please retry sync.'
+              : errJson.message || `GitHub API error (${res.status})`
+          );
+        }
+
+        saveCloudSyncConfig({
+          enabled: true,
+          token,
+          gistId,
+          lastSyncTime: nowFormatted,
+          lastSyncStatus: 'success',
+          lastSyncMessage: `Synced ${rides.length} rides to Gist`,
+        });
+
+        return { success: true, gistId, count: rides.length };
+      } else {
+        const payload = {
+          app: 'ThrottleLog',
+          version: '1.0.0',
+          exportTimestamp: new Date().toISOString(),
+          rideCount: rides.length,
+          rides,
+        };
+
+        // Create new secret Gist
+        const res = await fetch('https://api.github.com/gists', {
+          method: 'POST',
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${token}`,
+            'X-GitHub-Api-Version': '2022-11-28',
+          },
+          body: JSON.stringify({
+            description: `ThrottleLog Motorcycle Garage Backup (${rides.length} rides) — ${nowFormatted}`,
+            public: false,
+            files: {
+              'throttlelog_garage.json': {
+                content: JSON.stringify(payload, null, 2),
+              },
+            },
+          }),
+        });
+
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson.message || `GitHub API error (${res.status})`);
+        }
+
+        const json = await res.json();
+        const createdId = json.id;
+
+        saveCloudSyncConfig({
+          enabled: true,
+          token,
+          gistId: createdId,
+          lastSyncTime: nowFormatted,
+          lastSyncStatus: 'success',
+          lastSyncMessage: `Created backup Gist with ${rides.length} rides`,
+        });
+
+        return { success: true, gistId: createdId, count: rides.length };
+      }
+    } catch (err: any) {
+      const errorMsg = err.message || 'Failed to sync with GitHub Gist';
+      saveCloudSyncConfig({
+        lastSyncStatus: 'error',
+        lastSyncMessage: errorMsg,
+      });
+      return { success: false, gistId, count: 0, error: errorMsg };
+    }
   };
 
-  const fileContent = JSON.stringify(payload, null, 2);
-  const nowFormatted = new Date().toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-
+  inFlightPushPromise = runPush();
   try {
-    if (gistId) {
-      // Update existing Gist
-      const res = await fetch(`https://api.github.com/gists/${gistId}`, {
-        method: 'PATCH',
-        headers: {
-          Accept: 'application/vnd.github+json',
-          Authorization: `Bearer ${token}`,
-          'X-GitHub-Api-Version': '2022-11-28',
-        },
-        body: JSON.stringify({
-          description: `ThrottleLog Motorcycle Garage Backup (${rides.length} rides) — ${nowFormatted}`,
-          files: {
-            'throttlelog_garage.json': {
-              content: fileContent,
-            },
-          },
-        }),
-      });
-
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.message || `GitHub API error (${res.status})`);
-      }
-
-      saveCloudSyncConfig({
-        enabled: true,
-        token,
-        gistId,
-        lastSyncTime: nowFormatted,
-        lastSyncStatus: 'success',
-        lastSyncMessage: `Synced ${rides.length} rides to Gist`,
-      });
-
-      return { success: true, gistId, count: rides.length };
-    } else {
-      // Create new secret Gist
-      const res = await fetch('https://api.github.com/gists', {
-        method: 'POST',
-        headers: {
-          Accept: 'application/vnd.github+json',
-          Authorization: `Bearer ${token}`,
-          'X-GitHub-Api-Version': '2022-11-28',
-        },
-        body: JSON.stringify({
-          description: `ThrottleLog Motorcycle Garage Backup (${rides.length} rides) — ${nowFormatted}`,
-          public: false,
-          files: {
-            'throttlelog_garage.json': {
-              content: fileContent,
-            },
-          },
-        }),
-      });
-
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.message || `GitHub API error (${res.status})`);
-      }
-
-      const json = await res.json();
-      const createdId = json.id;
-
-      saveCloudSyncConfig({
-        enabled: true,
-        token,
-        gistId: createdId,
-        lastSyncTime: nowFormatted,
-        lastSyncStatus: 'success',
-        lastSyncMessage: `Created backup Gist with ${rides.length} rides`,
-      });
-
-      return { success: true, gistId: createdId, count: rides.length };
-    }
-  } catch (err: any) {
-    const errorMsg = err.message || 'Failed to sync with GitHub Gist';
-    saveCloudSyncConfig({
-      lastSyncStatus: 'error',
-      lastSyncMessage: errorMsg,
-    });
-    return { success: false, gistId, count: 0, error: errorMsg };
+    return await inFlightPushPromise;
+  } finally {
+    inFlightPushPromise = null;
   }
 }
 
@@ -275,13 +397,7 @@ export async function pullGarageFromGist(
     }
 
     const json = await res.json();
-    const backupFile = json.files && (json.files['throttlelog_garage.json'] || json.files['sasta_tracker_garage.json']);
-    if (!backupFile || !backupFile.content) {
-      throw new Error('Gist does not contain a ThrottleLog backup file.');
-    }
-
-    const parsed = JSON.parse(backupFile.content);
-    const ridesToImport = Array.isArray(parsed) ? parsed : parsed.rides;
+    const ridesToImport = await readRidesFromGistPayload(json, token);
 
     if (!Array.isArray(ridesToImport) || ridesToImport.length === 0) {
       throw new Error('No valid ride records found inside the cloud backup.');
@@ -316,14 +432,20 @@ export async function pullGarageFromGist(
 }
 
 /**
- * Trigger background auto-sync if rider has enabled it
+ * Trigger debounced background auto-sync if rider has enabled it
  */
 export function triggerBackgroundAutoSync(): void {
   const config = getCloudSyncConfig();
   if (config.enabled && config.autoSync && config.token && config.gistId) {
-    pushGarageToGist().catch(err => {
-      console.warn('Background auto-sync notice:', err);
-    });
+    if (autoSyncDebounceTimer) {
+      clearTimeout(autoSyncDebounceTimer);
+    }
+    autoSyncDebounceTimer = setTimeout(() => {
+      autoSyncDebounceTimer = null;
+      pushGarageToGist().catch(err => {
+        console.warn('Background auto-sync notice:', err);
+      });
+    }, 1500);
   }
 }
 

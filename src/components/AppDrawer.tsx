@@ -21,14 +21,11 @@ interface AppDrawerProps {
   bikeModel?: string;
   myColor: string;
   onShareWhatsApp: () => void;
-  onOpenGarage: () => void;
+  onOpenRides: () => void;
   onOpenCockpit: () => void;
   isOnRadar?: boolean;
-  onToggleRadar?: () => void;
   isTrackingActive?: boolean;
-  onToggleTracking?: (enable?: boolean) => void;
   onTriggerRollCall?: () => void;
-  onOpenSoloRide?: () => void;
   onOpenDashboard?: () => void;
   onOpenSettings?: () => void;
 }
@@ -41,7 +38,7 @@ export const AppDrawer: React.FC<AppDrawerProps> = ({
   bikeModel = '',
   myColor,
   onShareWhatsApp,
-  onOpenGarage,
+  onOpenRides,
   onOpenCockpit,
   isOnRadar = false,
   isTrackingActive = true,
@@ -120,37 +117,40 @@ export const AppDrawer: React.FC<AppDrawerProps> = ({
 
         {/* Focused During-Ride Navigation (Mode & tile controls stay on Map bar; full config in Settings) */}
         <div className="flex-1 px-3 py-3 space-y-3.5 text-xs">
-          {/* 1. Crew Actions */}
-          <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic(25);
-                onShareWhatsApp();
-              }}
-              className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer active:scale-95"
-            >
-              <Share2 className="w-4 h-4" />
-              <span>Invite Squad via WhatsApp</span>
-            </button>
-
-            {isLiveOnCrew && onTriggerRollCall && (
+          {/* 1. Live Squad Quick Actions (Crew Mode Only) */}
+          {isLiveOnCrew && (
+            <div className="space-y-2">
               <button
                 type="button"
                 onClick={() => {
                   triggerHaptic(25);
                   onClose();
-                  onTriggerRollCall();
+                  onShareWhatsApp();
                 }}
-                className={`w-full py-2 px-3 rounded-xl border font-bold text-xs flex items-center justify-center gap-2 cursor-pointer active:scale-95 ${
-                  isLight ? 'bg-cyan-50 hover:bg-cyan-100 border-cyan-300 text-cyan-900' : 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/30 text-cyan-300'
-                }`}
+                className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer active:scale-95"
               >
-                <Volume2 className={`w-3.5 h-3.5 ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`} />
-                <span>Squad Audio Roll Call</span>
+                <Share2 className="w-4 h-4" />
+                <span>Invite Squad via WhatsApp</span>
               </button>
-            )}
-          </div>
+
+              {onTriggerRollCall && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(25);
+                    onClose();
+                    onTriggerRollCall();
+                  }}
+                  className={`w-full py-2 px-3 rounded-xl border font-bold text-xs flex items-center justify-center gap-2 cursor-pointer active:scale-95 ${
+                    isLight ? 'bg-cyan-50 hover:bg-cyan-100 border-cyan-300 text-cyan-900' : 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/30 text-cyan-300'
+                  }`}
+                >
+                  <Volume2 className={`w-3.5 h-3.5 ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`} />
+                  <span>Squad Audio Roll Call</span>
+                </button>
+              )}
+            </div>
+          )}
 
           {/* 2. Quick Navigation */}
           <div className="space-y-1.5">
@@ -197,7 +197,7 @@ export const AppDrawer: React.FC<AppDrawerProps> = ({
               onClick={() => {
                 triggerHaptic(20);
                 onClose();
-                onOpenGarage();
+                onOpenRides();
               }}
               className={`w-full p-2.5 rounded-xl border flex items-center justify-between transition-colors cursor-pointer ${
                 isLight ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-900' : 'bg-[#121922] hover:bg-[#1a2430] border-[#1e2a38] text-white'
@@ -205,7 +205,7 @@ export const AppDrawer: React.FC<AppDrawerProps> = ({
             >
               <span className="font-bold text-xs flex items-center gap-2">
                 <BarChart3 className={`w-4 h-4 ${isLight ? 'text-sky-700' : 'text-sky-400'}`} />
-                <span>Saved Rides &amp; Garage</span>
+                <span>My Rides &amp; Telemetry</span>
               </span>
               <ArrowRight className="w-4 h-4 text-slate-400" />
             </button>

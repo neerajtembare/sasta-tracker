@@ -5,35 +5,24 @@ import { AppTheme } from '../types';
 
 interface TopMapCapsuleProps {
   onOpenDrawer: () => void;
-  onOpenProfile: () => void;
   isConnected: boolean;
   isOnRadar?: boolean;
   onToggleRadar?: () => void;
   isTrackingActive?: boolean;
   onToggleTracking?: (enable?: boolean) => void;
   onlineCount: number;
-  riderName: string;
-  myColor: string;
-  onShareInvite?: () => void;
-  onTriggerRollCall?: () => void;
-  onGoToCockpit?: () => void;
-  onGoToDashboard?: () => void;
-  onOpenGoogleMaps?: () => void;
   theme?: AppTheme;
   isVisible?: boolean;
 }
 
 export const TopMapCapsule: React.FC<TopMapCapsuleProps> = ({
   onOpenDrawer,
-  onOpenProfile: _onOpenProfile,
   isConnected,
   isOnRadar = true,
   onToggleRadar,
   isTrackingActive = true,
   onToggleTracking,
   onlineCount,
-  riderName: _riderName,
-  myColor: _myColor,
   theme = 'dark',
   isVisible = true,
 }) => {

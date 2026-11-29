@@ -5,39 +5,23 @@
 
 import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { Navbar } from './components/Navbar';
-import { HeroTelemetry } from './components/HeroTelemetry';
-import { RideInsightsCard } from './components/RideInsightsCard';
-import { SpeedZoneHistogram } from './components/SpeedZoneHistogram';
-import { SpeedTrapsAndSectors } from './components/SpeedTrapsAndSectors';
 import { LiveCockpitLogger } from './components/LiveCockpitLogger';
-import { StopEditorModal } from './components/StopEditorModal';
-import { RideDetailsEditorModal } from './components/RideDetailsEditorModal';
-import { RideCalibrationModal } from './components/RideCalibrationModal';
 import { LandingView } from './components/LandingView';
-import { JourneyTimeline } from './components/JourneyTimeline';
-import { CorneringProfileCard } from './components/CorneringProfileCard';
 import { CalloutBanner } from './components/CalloutBanner';
-import { DownloadAppModal } from './components/DownloadAppModal';
 
-const MapViewer = lazy(() => import('./components/MapViewer').then(m => ({ default: m.MapViewer })));
-const TelemetryCharts = lazy(() => import('./components/TelemetryCharts').then(m => ({ default: m.TelemetryCharts })));
 const CrewDashboard = lazy(() => import('./components/CrewDashboard').then(m => ({ default: m.CrewDashboard })));
 const FaqAndArchitecture = lazy(() => import('./components/FaqAndArchitecture').then(m => ({ default: m.FaqAndArchitecture })));
-const GarageModal = lazy(() => import('./components/GarageModal').then(m => ({ default: m.GarageModal })));
-const TrackComparisonModal = lazy(() => import('./components/TrackComparisonModal').then(m => ({ default: m.TrackComparisonModal })));
-const CloudSyncModal = lazy(() => import('./components/CloudSyncModal').then(m => ({ default: m.CloudSyncModal })));
-const RideStoryModal = lazy(() => import('./components/RideStoryModal').then(m => ({ default: m.RideStoryModal })));
-const RideReportModal = lazy(() => import('./components/RideReportModal').then(m => ({ default: m.RideReportModal })));
-const RideDiagnosticsModal = lazy(() => import('./components/RideDiagnosticsModal').then(m => ({ default: m.RideDiagnosticsModal })));
-const RiderProfileModal = lazy(() => import('./components/RiderProfileModal').then(m => ({ default: m.RiderProfileModal })));
-const GoogleMapsImportModal = lazy(() => import('./components/GoogleMapsImportModal').then(m => ({ default: m.GoogleMapsImportModal })));
-import { CrashAlertModal } from './components/CrashAlertModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { FirstLaunchNameModal } from './components/FirstLaunchNameModal';
-import { PermissionsModal, BackgroundTrackingMode } from './components/PermissionsModal';
-import { SoloRideStartModal } from './components/SoloRideStartModal';
-import { getRiderProfile } from './utils/riderProfile';
-import { readMigratedStorageKey, writeMigratedStorageKey, formatDurationSummary } from './utils/units';
+import { AppSecondaryNav } from './components/app/AppSecondaryNav';
+import { AppAnalysisView } from './components/app/AppAnalysisView';
+import { AppModalHost } from './components/app/AppModalHost';
+import {
+  getRiderProfile,
+  BackgroundTrackingMode,
+  getBackgroundTrackingMode,
+  hasCompletedPermissionsSetup,
+} from './utils/riderProfile';
+import { readMigratedStorageKey, writeMigratedStorageKey } from './utils/units';
 import { crashDetector, CrashEvent } from './utils/crashDetection';
 import { useGroupRide } from './hooks/useGroupRide';
 import { useGPS } from './hooks/useGPS';
@@ -46,13 +30,10 @@ import { exportAnalysisToGPX, exportPointsToGPX } from './utils/gpxExporter';
 import { triggerHaptic } from './utils/audioChimes';
 import { startNativeRadarKeepAlive, stopNativeRadarKeepAlive, addNativeCrashListener, getNativeLastSharedText, clearNativeLastSharedText, addNativeSharedTextListener } from './utils/nativeKeepAlive';
 import { InAppBrowserBanner } from './components/InAppBrowserBanner';
-import { getGarageRides, saveRideToGarage, updateGarageRide, SavedRide } from './utils/storage';
+import { saveRideToGarage, updateGarageRide } from './utils/storage';
 import { runConvoyWatchdog, triggerConvoyRollCall, resetConvoyWatchdog } from './utils/convoyWatchdog';
 import { RideAnalysis, PitStop, TrackPoint, AppTheme, UnitSystem } from './types';
-import {
-  BarChart3, Home, Gauge, Settings, AlertTriangle, Play, Navigation, UploadCloud, Sparkles,
-  Map as MapIcon, Activity, History, Bike as BikeIcon, X
-} from 'lucide-react';
+import { AlertTriangle, X } from 'lucide-react';
 
 export type AppTab = 'home' | 'analysis' | 'cockpit' | 'crew' | 'faq';
 export type AnalysisSubTab = 'map' | 'telemetry' | 'timeline' | 'bike';
@@ -83,7 +64,11 @@ export default function App() {
       try {
         sessionStorage.setItem('throttlelog_session_tab', next);
         sessionStorage.setItem('sasta_session_tab', next);
-        writeMigratedStorageKey('throttlelog_active_tab', 'sasta_active_tab', next);
+        writeMigratedStorageKey({
+          key: 'throttlelog_active_tab',
+          value: next,
+          legacyKey: 'sasta_active_tab',
+        });
       } catch { }
 
       if (pushHistory && next !== prev && typeof window !== 'undefined') {
@@ -131,7 +116,11 @@ export default function App() {
   const toggleTheme = () => {
     setTheme(prev => {
       const next = prev === 'dark' ? 'light' : 'dark';
-      writeMigratedStorageKey('throttlelog_theme', 'sasta_theme', next);
+      writeMigratedStorageKey({
+        key: 'throttlelog_theme',
+        value: next,
+        legacyKey: 'sasta_theme',
+      });
       return next;
     });
   };
@@ -167,13 +156,7 @@ export default function App() {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
   const [isGoogleMapsModalOpen, setIsGoogleMapsModalOpen] = useState<boolean>(false);
   const [sharedIntentText, setSharedIntentText] = useState<string | null>(null);
-  const [backgroundMode, setBackgroundMode] = useState<BackgroundTrackingMode>(() => {
-    try {
-      return (localStorage.getItem('throttlelog_background_mode') as BackgroundTrackingMode) || 'keep_running';
-    } catch {
-      return 'keep_running';
-    }
-  });
+  const [backgroundMode, setBackgroundMode] = useState<BackgroundTrackingMode>(getBackgroundTrackingMode);
 
   // Ordered LIFO modal stack so browser / Android Back closes only the topmost active modal
   const modalStackRef = useRef<Array<{ key: string; close: () => void }>>([]);
@@ -593,20 +576,35 @@ export default function App() {
   }, [groupRide.updateMyLocation]);
 
   const isLocallyInitiatedRouteRef = useRef<boolean>(true);
+  const lastBroadcastRouteKeyRef = useRef<string | null>(null);
 
-  // Auto-broadcast active planned route to Crew Radar only if locally initiated (prevents join loopback storm)
+  // Auto-broadcast active planned route to Crew Radar once connected & locally initiated
   useEffect(() => {
-    if (!isLocallyInitiatedRouteRef.current) return;
-    if (analysis && analysis.points && analysis.points.length > 0) {
-      const dest = analysis.points[analysis.points.length - 1];
-      groupRide.broadcastActiveRoute({
-        name: analysis.name || 'Weekend Ride',
-        distanceKm: analysis.totalDistanceKm,
-        destination: { lat: dest.lat, lon: dest.lon },
-        points: analysis.points.map(p => ({ lat: p.lat, lon: p.lon })),
-      });
+    if (!isLocallyInitiatedRouteRef.current || !analysis || !analysis.points || analysis.points.length === 0) {
+      lastBroadcastRouteKeyRef.current = null;
+      return;
     }
-  }, [analysis?.name, analysis?.totalDistanceKm, groupRide.broadcastActiveRoute]);
+    if (!groupRide.isConnected || !groupRide.isOnRadar) return;
+
+    const routeKey = `${groupRide.roomCode}|${analysis.name || ''}|${analysis.totalDistanceKm}|${analysis.points.length}`;
+    if (lastBroadcastRouteKeyRef.current === routeKey) return;
+    lastBroadcastRouteKeyRef.current = routeKey;
+    const dest = analysis.points[analysis.points.length - 1];
+    groupRide.broadcastActiveRoute({
+      name: analysis.name || 'Weekend Ride',
+      distanceKm: analysis.totalDistanceKm,
+      destination: { lat: dest.lat, lon: dest.lon },
+      points: analysis.points.map(p => ({ lat: p.lat, lon: p.lon })),
+    });
+  }, [
+    analysis?.name,
+    analysis?.totalDistanceKm,
+    analysis?.points?.length,
+    groupRide.isConnected,
+    groupRide.isOnRadar,
+    groupRide.roomCode,
+    groupRide.broadcastActiveRoute,
+  ]);
 
   const globalFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -675,6 +673,7 @@ export default function App() {
       const parsed = parseGPX(dataToParse);
       parsed.name = sampleName || 'Sample Ride';
       isLocallyInitiatedRouteRef.current = true;
+      lastBroadcastRouteKeyRef.current = null;
       setAnalysis(parsed);
       setCurrentRideId(null);
       setScrubIndex(null);
@@ -693,6 +692,7 @@ export default function App() {
       const parsed = parseGPX(xmlText);
       parsed.name = fileName || 'Uploaded Ride Track';
       isLocallyInitiatedRouteRef.current = true;
+      lastBroadcastRouteKeyRef.current = null;
       setAnalysis(parsed);
       setCurrentRideId(rideId || null);
       setScrubIndex(null);
@@ -719,6 +719,7 @@ export default function App() {
       const rideName = `${squadPrefix}Live Ride — ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
       parsed.name = rideName;
       isLocallyInitiatedRouteRef.current = true;
+      lastBroadcastRouteKeyRef.current = null;
       setAnalysis(parsed);
 
       if (keepOnMap) {
@@ -784,7 +785,7 @@ export default function App() {
     }
     try {
       const isNative = Boolean((window as any)?.Capacitor?.isNativePlatform?.());
-      if (isNative && !localStorage.getItem('throttlelog_permissions_setup_completed')) {
+      if (isNative && !hasCompletedPermissionsSetup()) {
         setIsPermissionsModalOpen(true);
       }
     } catch { }
@@ -809,6 +810,7 @@ export default function App() {
     const canBroadcast = shouldBroadcastToCrew && groupRide.isOnRadar;
     // Controls whether the analysis effect automatically shares this route to the squad
     isLocallyInitiatedRouteRef.current = canBroadcast;
+    lastBroadcastRouteKeyRef.current = null;
     setAnalysis(route);
     setCurrentRideId(null);
     setScrubIndex(null);
@@ -1034,14 +1036,19 @@ export default function App() {
         accept=".gpx,application/gpx+xml,text/xml"
         className="hidden"
         onChange={e => {
-          if (e.target.files && e.target.files[0]) {
-            const file = e.target.files[0];
+          const file = e.target.files?.[0];
+          // Reset value so re-selecting the same GPX file still triggers onChange
+          e.target.value = '';
+          if (file) {
             const reader = new FileReader();
             reader.onload = ev => {
               const content = ev.target?.result;
               if (typeof content === 'string') {
                 handleFileLoaded(content, file.name.replace(/\.[^/.]+$/, ''));
               }
+            };
+            reader.onerror = () => {
+              setErrorMessage(`Failed to read GPX file "${file.name}". Please check storage permissions and try again.`);
             };
             reader.readAsText(file);
           }
@@ -1219,15 +1226,18 @@ export default function App() {
                 startSoloRideFlow(mountMode || 'handlebar', 'cockpit');
               }}
               onOpenCrew={() => setCurrentTab('crew')}
-              onOpenProfile={() => setIsProfileModalOpen(true)}
               onOpenGoogleMaps={() => setIsGoogleMapsModalOpen(true)}
+              onTriggerUpload={triggerUploadClick}
               theme={theme}
               unitSystem={unitSystem}
               activeRideName={analysis ? analysis.name : null}
               activeRideDistanceKm={analysis ? analysis.totalDistanceKm : null}
               onResumeRide={() => setCurrentTab('analysis')}
               onClearRide={handleClearActiveRoute}
-              onOpenGarage={() => setIsGarageOpen(true)}
+              onOpenAllRides={() => {
+                handleCloseTrack();
+                setCurrentTab('analysis');
+              }}
               riderName={groupRide.riderName}
               bikeModel={groupRide.bikeModel}
               myColor={groupRide.myColor}
@@ -1237,338 +1247,73 @@ export default function App() {
         )}
 
         {/* Tab 1: My Rides & Telemetry Analysis */}
-        {currentTab === 'analysis' && !analysis && (() => {
-          const savedRides: SavedRide[] = getGarageRides();
-          return (
-            <div className="max-w-2xl mx-auto space-y-4 animate-in fade-in duration-300">
-              <div className={`p-4 sm:p-5 rounded-3xl border shadow-lg space-y-4 ${theme === 'light' ? 'bg-white border-slate-200 text-slate-900' : 'bg-[#0d131a] border-[#1e2a38] text-white'
-                }`}>
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className={`w-10 h-10 rounded-2xl border flex items-center justify-center shrink-0 ${theme === 'light' ? 'bg-sky-50 border-sky-200 text-sky-700' : 'bg-sky-500/15 border-sky-500/30 text-sky-400'
-                      }`}>
-                      <BarChart3 className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h2 className="font-heading font-black text-base uppercase tracking-wider">My Rides Library</h2>
-                      <p className={`text-[11px] font-sans ${theme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
-                        Tap any recorded ride to open speed curves, corner lean, and GPX map
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsGarageOpen(true)}
-                    className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer shrink-0 ${theme === 'light' ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
-                      }`}
-                  >
-                    Garage &amp; Backups
-                  </button>
-                </div>
-
-                {savedRides.length > 0 ? (
-                  <div className="space-y-2">
-                    {savedRides.map((r) => (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => handleFileLoaded(r.gpxContent, r.name, r.id)}
-                        className={`w-full text-left p-3.5 rounded-2xl border flex items-center justify-between gap-3 cursor-pointer transition-all active:scale-[0.99] ${theme === 'light'
-                          ? 'bg-slate-50 hover:bg-sky-50 border-slate-200 hover:border-sky-300 text-slate-900'
-                          : 'bg-[#131b24] hover:bg-[#19232f] border-[#1e2a38] hover:border-sky-500/40 text-white'
-                          }`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${theme === 'light' ? 'bg-white border-slate-200 text-sky-700' : 'bg-sky-500/10 border-sky-500/30 text-sky-400'
-                            }`}>
-                            <Navigation className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="font-bold text-xs truncate">{r.name}</div>
-                            <div className={`text-[11px] flex items-center gap-1.5 flex-wrap telemetry-num ${theme === 'light' ? 'text-slate-600' : 'text-slate-400'
-                              }`}>
-                              <span>{r.distanceKm.toFixed(1)} km</span>
-                              {r.durationSeconds ? (
-                                <>
-                                  <span>•</span>
-                                  <span>{formatDurationSummary(r.durationSeconds)}</span>
-                                </>
-                              ) : null}
-                              <span>•</span>
-                              <span className={theme === 'light' ? 'text-rose-700 font-bold' : 'text-rose-400 font-bold'}>
-                                Max {Math.round(r.maxSpeedKmh)} km/h
-                              </span>
-                              <span>•</span>
-                              <span>{r.date}</span>
-                            </div>
-                          </div>
-                        </div>
-                        <Play className={`w-4 h-4 shrink-0 ${theme === 'light' ? 'text-sky-700' : 'text-sky-400'}`} />
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div className={`p-6 rounded-2xl border border-dashed text-center space-y-2 ${theme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-600' : 'bg-black/30 border-slate-800 text-slate-400'
-                    }`}>
-                    <p className="font-bold text-xs">No saved rides in your Garage yet</p>
-                    <p className="text-[11px]">Record a ride from the Cockpit, import a GPX track, or try the demo route.</p>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={triggerUploadClick}
-                    className={`py-2.5 px-3 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer ${theme === 'light' ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800' : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
-                      }`}
-                  >
-                    <UploadCloud className="w-4 h-4" />
-                    <span>Import GPX</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleLoadSample()}
-                    className={`py-2.5 px-3 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer ${theme === 'light' ? 'bg-cyan-50 hover:bg-cyan-100 border-cyan-300 text-cyan-800' : 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/40 text-cyan-300'
-                      }`}
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    <span>Explore Demo Ride</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          );
-        })()}
-        {currentTab === 'analysis' && analysis && (
-          <ErrorBoundary theme={theme} sectionLabel="Ride Telemetry" onResetToHome={() => setCurrentTab('home')}>
-            <div className="space-y-4 animate-in fade-in duration-300">
-              {/* Single Slim Contextual Header Strip */}
-              <div className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs font-sans shadow-xs ${theme === 'light' ? 'bg-white border-slate-200 text-slate-800' : 'bg-[#0d131a] border-[#1e2a38] text-slate-200'
-                }`}>
-                <button
-                  type="button"
-                  onClick={handleCloseTrack}
-                  className={`px-2.5 py-1 rounded-lg border font-bold flex items-center gap-1.5 transition-all cursor-pointer ${theme === 'light'
-                    ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-sky-700'
-                    : 'bg-[#131b24] hover:bg-[#1a2530] border-[#1e2a38] text-sky-400'
-                    }`}
-                >
-                  <BarChart3 className="w-3.5 h-3.5" />
-                  <span>All Saved Rides</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={triggerUploadClick}
-                  className={`px-2.5 py-1 rounded-lg border font-bold flex items-center gap-1.5 transition-all cursor-pointer ${theme === 'light'
-                    ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
-                    : 'bg-[#131b24] hover:bg-[#1a2530] border-[#1e2a38] text-slate-300'
-                    }`}
-                >
-                  <UploadCloud className="w-3.5 h-3.5" />
-                  <span>Import GPX</span>
-                </button>
-              </div>
-
-              {/* Hero Metrics Bar with Edit Ride Name, Calibration & Share Story */}
-              <HeroTelemetry
-                analysis={analysis}
-                activeScrubPoint={activeScrubPoint}
-                onEditRideName={() => setIsRideNameEditorOpen(true)}
-                onOpenStops={() => handleOpenAddStop()}
-                onOpenShare={() => setIsShareModalOpen(true)}
-                onOpenReport={() => setIsReportModalOpen(true)}
-                onOpenCompare={() => setIsCompareModalOpen(true)}
-                onOpenDiagnostics={() => setIsDiagnosticsOpen(true)}
-                onSaveToGarage={handleSaveActiveToGarage}
-                isSavedInGarage={currentRideId !== null}
-                theme={theme}
-                unitSystem={unitSystem}
-              />
-
-              {/* Sticky Segmented Sub-Tab Switcher */}
-              <div className={`sticky top-[calc(var(--safe-top,0px)+3.5rem)] z-30 py-2 -mx-3 px-3 sm:-mx-6 sm:px-6 backdrop-blur-md transition-colors ${theme === 'light' ? 'bg-slate-100/90' : 'bg-[#080c10]/90'
-                }`}>
-                <div className={`grid grid-cols-4 items-center p-1 rounded-xl border text-[11px] sm:text-xs font-mono font-bold shadow-md gap-1 ${theme === 'light' ? 'bg-white border-slate-200 text-slate-600' : 'bg-[#0d131a] border-[#1e2a38] text-[#8f9ca8]'
-                  }`}>
-                  <button
-                    onClick={() => setAnalysisSubTab('map')}
-                    className={`flex items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 sm:px-3 rounded-lg transition-all cursor-pointer whitespace-nowrap min-w-0 ${analysisSubTab === 'map'
-                      ? 'bg-sky-500 text-slate-950 shadow-sm font-black'
-                      : theme === 'light' ? 'hover:bg-slate-100 text-slate-700' : 'hover:bg-[#15202b] text-slate-300'
-                      }`}
-                  >
-                    <MapIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Map</span>
-                  </button>
-
-                  <button
-                    onClick={() => setAnalysisSubTab('telemetry')}
-                    className={`flex items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 sm:px-3 rounded-lg transition-all cursor-pointer whitespace-nowrap min-w-0 ${analysisSubTab === 'telemetry'
-                      ? 'bg-sky-500 text-slate-950 shadow-sm font-black'
-                      : theme === 'light' ? 'hover:bg-slate-100 text-slate-700' : 'hover:bg-[#15202b] text-slate-300'
-                      }`}
-                  >
-                    <Activity className="w-3.5 h-3.5 shrink-0" />
-                    <span className="sm:hidden truncate">Speed</span>
-                    <span className="hidden sm:inline truncate">Speed &amp; Lean</span>
-                  </button>
-
-                  <button
-                    onClick={() => setAnalysisSubTab('timeline')}
-                    className={`flex items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 sm:px-3 rounded-lg transition-all cursor-pointer whitespace-nowrap relative min-w-0 ${analysisSubTab === 'timeline'
-                      ? 'bg-sky-500 text-slate-950 shadow-sm font-black'
-                      : theme === 'light' ? 'hover:bg-slate-100 text-slate-700' : 'hover:bg-[#15202b] text-slate-300'
-                      }`}
-                  >
-                    <History className="w-3.5 h-3.5 shrink-0" />
-                    <span className="sm:hidden truncate">Stops</span>
-                    <span className="hidden sm:inline truncate">Timeline</span>
-                    {analysis.pitStops.length > 0 && (
-                      <span className={`px-1 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${analysisSubTab === 'timeline'
-                        ? 'bg-slate-950 text-sky-400'
-                        : theme === 'light'
-                          ? 'bg-amber-50 text-amber-800 border border-amber-300'
-                          : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                        }`}>
-                        {analysis.pitStops.length}
-                      </span>
-                    )}
-                  </button>
-
-                  <button
-                    onClick={() => setAnalysisSubTab('bike')}
-                    className={`flex items-center justify-center gap-1 sm:gap-1.5 py-2 px-1.5 sm:px-3 rounded-lg transition-all cursor-pointer whitespace-nowrap min-w-0 ${analysisSubTab === 'bike'
-                      ? 'bg-sky-500 text-slate-950 shadow-sm font-black'
-                      : theme === 'light' ? 'hover:bg-slate-100 text-slate-700' : 'hover:bg-[#15202b] text-slate-300'
-                      }`}
-                  >
-                    <BikeIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Insights</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* TAB 1: Map Route & Scrubber View */}
-              {analysisSubTab === 'map' && (
-                <div className="space-y-4 animate-in fade-in duration-200">
-                  <Suspense fallback={null}>
-                    <MapViewer
-                      analysis={analysis}
-                      scrubIndex={scrubIndex}
-                      onScrubChange={setScrubIndex}
-                      onEditStop={(stop) => handleOpenEditStop(stop)}
-                      focusedCoordinate={focusedCoordinate}
-                      theme={theme}
-                      onOpenDiagnostics={() => setIsDiagnosticsOpen(true)}
-                      groupMembers={groupRide.members}
-                    />
-                  </Suspense>
-                </div>
-              )}
-
-              {/* TAB 2: Telemetry, Lean Profile & Histograms */}
-              {analysisSubTab === 'telemetry' && (
-                <div className="space-y-4 sm:space-y-6 animate-in fade-in duration-200">
-                  <CorneringProfileCard
-                    analysis={analysis}
-                    theme={theme}
-                  />
-
-                  <SpeedZoneHistogram
-                    analysis={analysis}
-                    theme={theme}
-                  />
-
-                  <Suspense fallback={null}>
-                    <TelemetryCharts
-                      analysis={analysis}
-                      scrubIndex={scrubIndex}
-                      onScrubChange={setScrubIndex}
-                      theme={theme}
-                      unitSystem={unitSystem}
-                    />
-                  </Suspense>
-                </div>
-              )}
-
-              {/* TAB 3: Chronological Journey Timeline & Strava Splits */}
-              {analysisSubTab === 'timeline' && (
-                <div className="space-y-4 sm:space-y-6 animate-in fade-in duration-200">
-                  <JourneyTimeline
-                    analysis={analysis}
-                    onSelectCoordinate={(lat, lon, label) => {
-                      setFocusedCoordinate({ lat, lon, label });
-                      setAnalysisSubTab('map');
-                    }}
-                    onOpenAddStop={() => handleOpenAddStop()}
-                    onEditStop={(stop) => handleOpenEditStop(stop)}
-                    onDeleteStop={(stopId) => handleDeleteStop(stopId)}
-                    theme={theme}
-                  />
-
-                  <SpeedTrapsAndSectors
-                    analysis={analysis}
-                    onSelectCoordinate={(lat, lon, label) => {
-                      setFocusedCoordinate({ lat, lon, label });
-                      setAnalysisSubTab('map');
-                    }}
-                    onOpenAddStop={() => handleOpenAddStop()}
-                    onEditStop={(stop) => handleOpenEditStop(stop)}
-                    onDeleteStop={(stopId) => handleDeleteStop(stopId)}
-                    theme={theme}
-                    unitSystem={unitSystem}
-                  />
-                </div>
-              )}
-
-              {/* TAB 4: Motorcycle Machine & Fuel Economics */}
-              {analysisSubTab === 'bike' && (
-                <div className="space-y-4 sm:space-y-6 animate-in fade-in duration-200">
-                  <RideInsightsCard
-                    analysis={analysis}
-                    onOpenCalibration={() => setIsCalibrationOpen(true)}
-                    theme={theme}
-                  />
-                </div>
-              )}
-            </div>
-          </ErrorBoundary>
+        {currentTab === 'analysis' && (
+          <AppAnalysisView
+            analysis={analysis}
+            analysisSubTab={analysisSubTab}
+            scrubIndex={scrubIndex}
+            activeScrubPoint={activeScrubPoint}
+            focusedCoordinate={focusedCoordinate}
+            currentRideId={currentRideId}
+            theme={theme}
+            unitSystem={unitSystem}
+            groupMembers={groupRide.members}
+            onSetCurrentTab={setCurrentTab}
+            onSetAnalysisSubTab={setAnalysisSubTab}
+            onSetScrubIndex={setScrubIndex}
+            onSetFocusedCoordinate={setFocusedCoordinate}
+            onOpenGarage={() => setIsGarageOpen(true)}
+            onFileLoaded={handleFileLoaded}
+            onTriggerUpload={triggerUploadClick}
+            onLoadSample={handleLoadSample}
+            onCloseTrack={handleCloseTrack}
+            onOpenEditName={() => setIsRideNameEditorOpen(true)}
+            onOpenAddStop={() => handleOpenAddStop()}
+            onOpenEditStop={stop => handleOpenEditStop(stop)}
+            onDeleteStop={handleDeleteStop}
+            onOpenShare={() => setIsShareModalOpen(true)}
+            onOpenReport={() => setIsReportModalOpen(true)}
+            onOpenCompare={() => setIsCompareModalOpen(true)}
+            onOpenDiagnostics={() => setIsDiagnosticsOpen(true)}
+            onOpenCalibration={() => setIsCalibrationOpen(true)}
+            onSaveToGarage={handleSaveActiveToGarage}
+          />
         )}
 
-        {/* Tab 2: Live GPS Logger (Kept mounted to maintain uninterrupted background recording & crew location sync when switching tabs) */}
-        <div className={currentTab === 'cockpit' ? 'animate-in fade-in duration-300 space-y-3' : 'hidden'}>
-          <ErrorBoundary theme={theme} sectionLabel="Ride Cockpit" onResetToHome={() => setCurrentTab('home')}>
-            <LiveCockpitLogger
-              onRideRecorded={handleLiveRideRecorded}
-              isRecording={gps.isRecording}
-              setIsRecording={setIsRecordingLive}
-              gps={gps}
-              controls={controls}
-              theme={theme}
-              unitSystem={unitSystem}
-              groupRideConnected={groupRide.isConnected}
-              groupRoomCode={groupRide.roomCode}
-              groupMembers={groupRide.members}
-              groupRiderId={groupRide.riderId}
-              groupRiderName={groupRide.riderName}
-              sosAlert={groupRide.sosAlert}
-              onOpenGroupRideModal={() => setCurrentTab('crew')}
-              onTriggerSos={groupRide.triggerSos}
-              onCancelSos={groupRide.cancelSos}
-              onUpdateMyLocation={handleUpdateMyLocation}
-              activeVoiceBlast={groupRide.activeVoiceBlast}
-              onDismissVoiceBlast={groupRide.dismissVoiceBlast}
-              onSendVoiceBlast={groupRide.sendVoiceBlast}
-              onSwitchToMap={() => setCurrentTab('crew')}
-              onGoToDashboard={() => setCurrentTab('home')}
-              activeRoute={analysis}
-              onClearActiveRoute={handleClearActiveRoute}
-              onOpenGoogleMapsImport={() => setIsGoogleMapsModalOpen(true)}
-              onOpenSettings={() => setIsProfileModalOpen(true)}
-            />
-          </ErrorBoundary>
-        </div>
+        {/* Tab 2: Live GPS Logger (GPS tracking & crew sync live in root hooks, so Cockpit only mounts when active) */}
+        {currentTab === 'cockpit' && (
+          <div className="animate-in fade-in duration-300 space-y-3">
+            <ErrorBoundary theme={theme} sectionLabel="Ride Cockpit" onResetToHome={() => setCurrentTab('home')}>
+              <LiveCockpitLogger
+                onRideRecorded={handleLiveRideRecorded}
+                isRecording={gps.isRecording}
+                setIsRecording={setIsRecordingLive}
+                gps={gps}
+                controls={controls}
+                theme={theme}
+                unitSystem={unitSystem}
+                groupRideConnected={groupRide.isConnected}
+                groupRoomCode={groupRide.roomCode}
+                groupMembers={groupRide.members}
+                groupRiderId={groupRide.riderId}
+                groupRiderName={groupRide.riderName}
+                sosAlert={groupRide.sosAlert}
+                onOpenGroupRideModal={() => setCurrentTab('crew')}
+                onTriggerSos={groupRide.triggerSos}
+                onCancelSos={groupRide.cancelSos}
+                onUpdateMyLocation={handleUpdateMyLocation}
+                activeVoiceBlast={groupRide.activeVoiceBlast}
+                onDismissVoiceBlast={groupRide.dismissVoiceBlast}
+                onSendVoiceBlast={groupRide.sendVoiceBlast}
+                onSwitchToMap={() => setCurrentTab('crew')}
+                onGoToDashboard={() => setCurrentTab('home')}
+                activeRoute={analysis}
+                onClearActiveRoute={handleClearActiveRoute}
+                onOpenGoogleMapsImport={() => setIsGoogleMapsModalOpen(true)}
+              />
+            </ErrorBoundary>
+          </div>
+        )}
 
         {/* Tab 3: Dedicated First-Class Crew Command Center */}
         {currentTab === 'crew' && (
@@ -1590,6 +1335,7 @@ export default function App() {
                   isConnected={groupRide.isConnected}
                   members={groupRide.members}
                   sosAlert={groupRide.sosAlert}
+                  activeSosAlerts={groupRide.activeSosAlerts}
                   crewNotification={groupRide.crewNotification}
                   onDismissCrewNotification={groupRide.dismissCrewNotification}
                   onTriggerSos={groupRide.triggerSos}
@@ -1609,7 +1355,7 @@ export default function App() {
                   isTrackingActive={gps.isTrackingActive}
                   onToggleTracking={handleToggleTracking}
                   onSendVoiceBlast={groupRide.sendVoiceBlast}
-                  onOpenGarage={() => setIsGarageOpen(true)}
+                  onGoToRides={() => setCurrentTab('analysis')}
                   finishedRideSummary={finishedRideSummary}
                   onDismissRideSummary={() => setFinishedRideSummary(null)}
                   onViewTelemetry={() => {
@@ -1620,13 +1366,9 @@ export default function App() {
                   onDismissCallout={groupRide.dismissCallout}
                   onSendCallout={groupRide.sendCallout}
                   gpsError={gps.gpsError}
-                  onRetryGps={() => {
-                    controls.stopGpsTracking();
-                    setTimeout(() => controls.startGpsTracking(), 150);
-                  }}
+                  onRetryGps={controls.retryGpsWatch}
                   onTriggerRollCall={handleManualRollCall}
                   mountMode={gps.mountMode}
-                  onOpenSoloRide={() => setIsSoloRideModalOpen(true)}
                   onGoToDashboard={() => setCurrentTab('home')}
                   onOpenProfile={() => setIsProfileModalOpen(true)}
                 />
@@ -1645,403 +1387,100 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Landscape Left Thumb Rail (Motorcycle Handlebar Mount Mode) - Only on secondary tabs */}
-      {currentTab !== 'crew' && (
-        <nav
-          aria-label="Mobile Landscape Navigation Dock"
-          className={`hidden mobile-landscape-dock fixed left-0 top-0 bottom-0 min-w-[3.5rem] w-auto pr-1 z-50 flex-col items-center justify-around py-2 backdrop-blur-lg border-r shadow-2xl transition-colors ${theme === 'light' ? 'bg-white/95 border-slate-200 text-slate-600' : 'bg-[#0d131a]/95 border-[#1e2a38] text-[#8f9ca8]'
-            }`}
-          style={{
-            paddingTop: 'max(0.35rem, var(--safe-top, 0px))',
-            paddingBottom: 'max(0.35rem, var(--safe-bottom, 0px))',
-            paddingLeft: 'max(0.35rem, var(--safe-left, 0px))',
-          }}
-        >
-          {/* Tab 0: Home */}
-          <button
-            type="button"
-            onClick={() => setCurrentTab('home')}
-            className={`flex flex-col items-center justify-center p-1.5 rounded-xl transition-all cursor-pointer ${currentTab === 'home'
-              ? theme === 'light' ? 'text-cyan-700 bg-cyan-50 font-black' : 'text-cyan-400 bg-cyan-500/15 font-black'
-              : theme === 'light' ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-100' : 'hover:text-white hover:bg-white/5'
-              }`}
-            title="Home Dashboard"
-            aria-label="Home Dashboard"
-          >
-            <Home className="w-4 h-4" />
-            <span className="text-[8px] font-mono uppercase font-bold mt-0.5">Home</span>
-          </button>
-
-          {/* Tab 1: Map */}
-          <button
-            type="button"
-            onClick={() => setCurrentTab('crew')}
-            className={`flex flex-col items-center justify-center p-1.5 rounded-xl transition-all cursor-pointer ${theme === 'light' ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-100' : 'hover:text-white hover:bg-white/5'
-              }`}
-            title="Live Map"
-            aria-label="Open Live Map"
-          >
-            <MapIcon className="w-4 h-4" />
-            <span className="text-[8px] font-mono uppercase font-bold mt-0.5">Map</span>
-          </button>
-
-          {/* Tab 2: Cockpit */}
-          <button
-            type="button"
-            onClick={() => setCurrentTab('cockpit')}
-            className={`flex flex-col items-center justify-center p-1.5 rounded-xl transition-all cursor-pointer ${currentTab === 'cockpit'
-              ? theme === 'light' ? 'text-emerald-700 bg-emerald-50 font-black' : 'text-emerald-400 bg-emerald-500/15 font-black'
-              : theme === 'light' ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-100' : 'hover:text-white hover:bg-white/5'
-              }`}
-            title="Ride Cockpit"
-            aria-label="Open Ride Cockpit"
-          >
-            <Gauge className="w-4 h-4" />
-            <span className="text-[8px] font-mono uppercase font-bold mt-0.5">Ride</span>
-          </button>
-
-          {/* Tab 3: Rides / Analysis */}
-          <button
-            type="button"
-            onClick={() => setCurrentTab('analysis')}
-            className={`flex flex-col items-center justify-center p-1.5 rounded-xl transition-all cursor-pointer ${currentTab === 'analysis'
-              ? theme === 'light' ? 'text-sky-700 bg-sky-50 font-black' : 'text-sky-400 bg-sky-500/15 font-black'
-              : theme === 'light' ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-100' : 'hover:text-white hover:bg-white/5'
-              }`}
-            title="My Rides"
-            aria-label="Open My Rides"
-          >
-            <BarChart3 className="w-4 h-4" />
-            <span className="text-[8px] font-mono uppercase font-bold mt-0.5">Rides</span>
-          </button>
-
-          {/* Settings Quick Button (since top Navbar hides in compact landscape) */}
-          <button
-            type="button"
-            onClick={() => setIsProfileModalOpen(true)}
-            className={`flex flex-col items-center justify-center p-1.5 rounded-xl transition-all cursor-pointer ${theme === 'light' ? 'text-slate-600 hover:text-cyan-700 hover:bg-slate-100' : 'hover:text-cyan-300 hover:bg-white/5'
-              }`}
-            title="App Settings"
-            aria-label="Open App Settings"
-          >
-            <Settings className="w-4 h-4" />
-            <span className="text-[8px] font-mono uppercase font-bold mt-0.5">Prefs</span>
-          </button>
-        </nav>
-      )}
-
-      {/* Mobile Bottom Navigation Bar - Only on secondary tabs */}
-      {currentTab !== 'crew' && (
-        <nav
-          style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
-          className={`md:hidden mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 backdrop-blur-lg border-t px-2 py-1.5 flex items-center justify-around font-mono shadow-2xl transition-colors ${theme === 'light' ? 'bg-white/95 border-slate-200 text-slate-600' : 'bg-[#0d131a]/95 border-[#1e2a38] text-[#8f9ca8]'
-            }`}
-          aria-label="Mobile Bottom Navigation"
-        >
-          {/* Tab 0: Home */}
-          <button
-            id="mobile-tab-home"
-            type="button"
-            onClick={() => setCurrentTab('home')}
-            className={`flex flex-col items-center gap-0.5 relative cursor-pointer transition-all flex-1 py-1 ${currentTab === 'home'
-              ? theme === 'light' ? 'text-cyan-700 font-black' : 'text-cyan-400 font-black'
-              : theme === 'light' ? 'text-slate-600 hover:text-cyan-700' : 'text-[#8f9ca8] hover:text-cyan-400'
-              }`}
-          >
-            <div className="relative">
-              <Home className="w-5 h-5" />
-            </div>
-            <span className="text-[10px] uppercase tracking-wider font-bold">Home</span>
-          </button>
-
-          {/* Tab 1: Live Map */}
-          <button
-            id="mobile-tab-crew"
-            type="button"
-            onClick={() => setCurrentTab('crew')}
-            className={`flex flex-col items-center gap-0.5 relative cursor-pointer transition-all flex-1 py-1 ${theme === 'light' ? 'text-slate-600 hover:text-cyan-700' : 'text-[#8f9ca8] hover:text-cyan-400'
-              }`}
-          >
-            <div className="relative">
-              <MapIcon className="w-5 h-5" />
-              {groupRide.isConnected && groupRide.isOnRadar && (
-                <span className="w-2 h-2 rounded-full bg-cyan-400 absolute -top-0.5 -right-1" />
-              )}
-            </div>
-            <span className="text-[10px] uppercase tracking-wider font-bold">Map</span>
-          </button>
-
-          {/* Tab 2: Ride Cockpit */}
-          <button
-            id="mobile-tab-cockpit"
-            type="button"
-            onClick={() => setCurrentTab('cockpit')}
-            className={`flex flex-col items-center gap-0.5 relative cursor-pointer transition-all flex-1 py-1 ${currentTab === 'cockpit'
-              ? theme === 'light' ? 'text-emerald-700 font-black' : 'text-emerald-400 font-black'
-              : theme === 'light' ? 'text-slate-600 hover:text-emerald-700' : 'text-[#8f9ca8] hover:text-emerald-400'
-              }`}
-          >
-            <div className="relative">
-              <Gauge className="w-5 h-5" />
-              {isRecordingLive && (
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-rose-500/30 absolute -top-0.5 -right-1" />
-              )}
-            </div>
-            <span className="text-[10px] uppercase tracking-wider font-bold">Ride</span>
-          </button>
-
-          {/* Tab 3: My Rides & Stats */}
-          <button
-            id="mobile-tab-rides"
-            type="button"
-            onClick={() => setCurrentTab('analysis')}
-            className={`flex flex-col items-center gap-0.5 relative cursor-pointer transition-all flex-1 py-1 ${currentTab === 'analysis'
-              ? theme === 'light' ? 'text-sky-700 font-black' : 'text-sky-400 font-black'
-              : theme === 'light' ? 'text-slate-600 hover:text-slate-900' : 'text-[#8f9ca8] hover:text-white'
-              }`}
-          >
-            <div className="relative">
-              <BarChart3 className="w-5 h-5" />
-              {analysis && (
-                <span className="w-2 h-2 rounded-full bg-emerald-500 absolute -top-0.5 -right-1" />
-              )}
-            </div>
-            <span className="text-[10px] uppercase tracking-wider font-bold">
-              {analysis ? 'Stats' : 'My Rides'}
-            </span>
-          </button>
-        </nav>
-      )}
-
-      {/* Saved Rides Garage Modal */}
-      {isGarageOpen && (
-        <Suspense fallback={null}>
-          <GarageModal
-            isOpen={isGarageOpen}
-            onClose={() => setIsGarageOpen(false)}
-            currentAnalysis={analysis}
-            onSelectRide={(gpxText, name, id) => {
-              handleFileLoaded(gpxText, name, id);
-            }}
-            onLoadSample={handleLoadSample}
-            onCloseTrack={handleCloseTrack}
-            onOpenCompare={() => setIsCompareModalOpen(true)}
-            onOpenCloudSync={() => setIsCloudSyncOpen(true)}
-            theme={theme}
-          />
-        </Suspense>
-      )}
-
-      {/* Dual Track Comparison / Ghost Track Modal */}
-      {isCompareModalOpen && (
-        <Suspense fallback={null}>
-          <TrackComparisonModal
-            isOpen={isCompareModalOpen}
-            onClose={() => setIsCompareModalOpen(false)}
-            currentAnalysis={analysis}
-            theme={theme}
-          />
-        </Suspense>
-      )}
-
-      {/* Personal Cloud Backup & Sync Modal */}
-      {isCloudSyncOpen && (
-        <Suspense fallback={null}>
-          <CloudSyncModal
-            isOpen={isCloudSyncOpen}
-            onClose={() => setIsCloudSyncOpen(false)}
-            theme={theme}
-          />
-        </Suspense>
-      )}
-
-      {/* Stop Add / Edit Modal */}
-      {analysis && (
-        <StopEditorModal
-          isOpen={isStopEditorOpen}
-          onClose={() => setIsStopEditorOpen(false)}
-          stopToEdit={stopToEdit}
-          onSaveStop={handleSaveStop}
-          onDeleteStop={handleDeleteStop}
-          defaultPoint={defaultStopPoint}
-          totalDistanceKm={analysis.totalDistanceKm}
-          theme={theme}
-        />
-      )}
-
-      {/* Ride Name Editor Modal */}
-      {analysis && (
-        <RideDetailsEditorModal
-          isOpen={isRideNameEditorOpen}
-          onClose={() => setIsRideNameEditorOpen(false)}
-          currentName={analysis.name}
-          onSaveName={handleSaveRideName}
-          theme={theme}
-        />
-      )}
-
-      {/* Ride Calibration & Motorcycle Profile Modal */}
-      {analysis && (
-        <RideCalibrationModal
-          isOpen={isCalibrationOpen}
-          onClose={() => setIsCalibrationOpen(false)}
-          analysis={analysis}
-          onSaveCalibration={handleSaveCalibration}
-          theme={theme}
-        />
-      )}
-
-      {/* 4:5 Instagram / WhatsApp Story Share Card Modal */}
-      {analysis && isShareModalOpen && (
-        <Suspense fallback={null}>
-          <RideStoryModal
-            isOpen={isShareModalOpen}
-            onClose={() => setIsShareModalOpen(false)}
-            analysis={analysis}
-            theme={theme}
-          />
-        </Suspense>
-      )}
-
-      {/* Official Ride Telemetry Report & PDF Dossier Modal */}
-      {analysis && isReportModalOpen && (
-        <Suspense fallback={null}>
-          <RideReportModal
-            isOpen={isReportModalOpen}
-            onClose={() => setIsReportModalOpen(false)}
-            analysis={analysis}
-            theme={theme}
-          />
-        </Suspense>
-      )}
-
-      {/* Full Telemetry & Diagnostics Modal */}
-      {analysis && isDiagnosticsOpen && (
-        <Suspense fallback={null}>
-          <RideDiagnosticsModal
-            isOpen={isDiagnosticsOpen}
-            onClose={() => setIsDiagnosticsOpen(false)}
-            analysis={analysis}
-            theme={theme}
-            onSelectCoordinate={(lat, lon, label) => {
-              setFocusedCoordinate({ lat, lon, label });
-              setAnalysisSubTab('map');
-            }}
-            onScrubToIndex={(idx) => {
-              setScrubIndex(idx);
-              setAnalysisSubTab('map');
-            }}
-          />
-        </Suspense>
-      )}
-
-      {/* Native Android APK & App Install Modal */}
-      <DownloadAppModal
-        isOpen={isDownloadModalOpen}
-        onClose={() => setIsDownloadModalOpen(false)}
+      <AppSecondaryNav
+        currentTab={currentTab}
         theme={theme}
-        deferredInstallPrompt={deferredInstallPrompt}
-        onInstallPwaPrompt={handleTriggerPwaInstall}
+        isOnCrewRadar={groupRide.isConnected && groupRide.isOnRadar}
+        isRecordingLive={isRecordingLive}
+        hasAnalysis={Boolean(analysis)}
+        onSelectTab={setCurrentTab}
+        onOpenSettings={() => setIsProfileModalOpen(true)}
       />
 
-      {/* Severe Impact & Motorcycle Crash Alert Modal */}
-      <CrashAlertModal
-        isOpen={crashModalEvent !== null}
-        crashEvent={crashModalEvent}
-        onCancel={handleCancelCrashSos}
-        onConfirmSos={handleConfirmCrashSos}
+      <AppModalHost
+        theme={theme}
         unitSystem={unitSystem}
-        theme={theme}
+        analysis={analysis}
+        stopToEdit={stopToEdit}
+        defaultStopPoint={defaultStopPoint}
+        isGarageOpen={isGarageOpen}
+        isCompareModalOpen={isCompareModalOpen}
+        isCloudSyncOpen={isCloudSyncOpen}
+        isStopEditorOpen={isStopEditorOpen}
+        isRideNameEditorOpen={isRideNameEditorOpen}
+        isCalibrationOpen={isCalibrationOpen}
+        isShareModalOpen={isShareModalOpen}
+        isReportModalOpen={isReportModalOpen}
+        isDiagnosticsOpen={isDiagnosticsOpen}
+        isDownloadModalOpen={isDownloadModalOpen}
+        isPermissionsModalOpen={isPermissionsModalOpen}
+        isSoloRideModalOpen={isSoloRideModalOpen}
+        isProfileModalOpen={isProfileModalOpen}
+        isGoogleMapsModalOpen={isGoogleMapsModalOpen}
+        crashModalEvent={crashModalEvent}
+        deferredInstallPrompt={deferredInstallPrompt}
+        sharedIntentText={sharedIntentText}
+        backgroundMode={backgroundMode}
+        riderName={groupRide.riderName}
+        bikeModel={groupRide.bikeModel}
+        myColor={groupRide.myColor}
+        isOnRadar={groupRide.isOnRadar}
+        isCrewConnected={groupRide.isConnected && groupRide.isOnRadar}
+        isTrackingActive={gps.isTrackingActive}
+        roomCode={groupRide.roomCode}
+        myLocation={myLocation || (gps.currentCoords ? { lat: gps.currentCoords.lat, lon: gps.currentCoords.lon } : null)}
+        mountMode={gps.mountMode}
+        mountOrientation={gps.mountOrientation}
+        isVoiceBlastMuted={groupRide.isVoiceBlastMuted}
+        onCloseGarage={() => setIsGarageOpen(false)}
+        onCloseCompare={() => setIsCompareModalOpen(false)}
+        onCloseCloudSync={() => setIsCloudSyncOpen(false)}
+        onCloseStopEditor={() => setIsStopEditorOpen(false)}
+        onCloseRideNameEditor={() => setIsRideNameEditorOpen(false)}
+        onCloseCalibration={() => setIsCalibrationOpen(false)}
+        onCloseShareModal={() => setIsShareModalOpen(false)}
+        onCloseReportModal={() => setIsReportModalOpen(false)}
+        onCloseDiagnostics={() => setIsDiagnosticsOpen(false)}
+        onCloseDownloadModal={() => setIsDownloadModalOpen(false)}
+        onClosePermissionsModal={() => setIsPermissionsModalOpen(false)}
+        onCloseSoloRideModal={() => setIsSoloRideModalOpen(false)}
+        onCloseProfileModal={() => setIsProfileModalOpen(false)}
+        onCloseGoogleMapsModal={() => setIsGoogleMapsModalOpen(false)}
+        onClearSharedIntentText={() => setSharedIntentText(null)}
+        onFileLoaded={handleFileLoaded}
+        onLoadSample={handleLoadSample}
+        onCloseTrack={handleCloseTrack}
+        onOpenCompare={() => setIsCompareModalOpen(true)}
+        onOpenCloudSync={() => setIsCloudSyncOpen(true)}
+        onOpenPermissions={() => setIsPermissionsModalOpen(true)}
+        onOpenDownloadApp={handleOpenDownloadApp}
+        onOpenFaq={() => setCurrentTab('faq')}
+        onSaveStop={handleSaveStop}
+        onDeleteStop={handleDeleteStop}
+        onSaveRideName={handleSaveRideName}
+        onSaveCalibration={handleSaveCalibration}
+        onSetFocusedCoordinate={setFocusedCoordinate}
+        onSetAnalysisSubTab={setAnalysisSubTab}
+        onSetScrubIndex={setScrubIndex}
+        onTriggerPwaInstall={handleTriggerPwaInstall}
+        onCancelCrashSos={handleCancelCrashSos}
+        onConfirmCrashSos={handleConfirmCrashSos}
+        onSaveRiderProfile={(name, bike, color) => groupRide.updateRiderName(name, bike, color)}
+        onSetBackgroundMode={setBackgroundMode}
+        onStartSoloRideWithOptions={handleStartSoloRideWithOptions}
+        onStartGpsTracking={() => controls.startGpsTracking()}
+        onToggleRadar={turningOn => groupRide.toggleOnRadar(turningOn)}
+        onJoinRoom={code => groupRide.joinRoom(code)}
+        onSetMountOrientation={orient => controls.setMountOrientation(orient)}
+        onToggleVoiceBlastMuted={() => groupRide.toggleVoiceBlastMuted()}
+        onToggleTheme={toggleTheme}
+        onStartupScreenChanged={screen => {
+          const label = screen === 'dashboard' ? 'Home' : screen === 'cockpit' ? 'Ride Cockpit' : 'Live Map';
+          setSessionNotice(`Default startup screen saved as ${label} (applies on next launch).`);
+          setTimeout(() => setSessionNotice(null), 3500);
+        }}
+        onRouteGeneratedFromGoogleMaps={handleRouteGeneratedFromGoogleMaps}
       />
-
-      {/* Global First-Launch Profile Setup Modal (Mounted once at root) */}
-      <FirstLaunchNameModal
-        currentName={groupRide.riderName}
-        currentBike={groupRide.bikeModel}
-        currentColor={groupRide.myColor}
-        onSaveProfile={(name, bike, color) => groupRide.updateRiderName(name, bike, color)}
-        theme={theme}
-      />
-
-      {/* Permissions Onboarding & Background Tracking Preference Modal */}
-      <PermissionsModal
-        isOpen={isPermissionsModalOpen}
-        onClose={() => setIsPermissionsModalOpen(false)}
-        theme={theme}
-        onApplyBackgroundMode={(mode) => setBackgroundMode(mode)}
-      />
-
-      {/* Solo Ride Pre-Ride Mount Mode Modal */}
-      <SoloRideStartModal
-        isOpen={isSoloRideModalOpen}
-        onClose={() => setIsSoloRideModalOpen(false)}
-        onStartSoloRide={handleStartSoloRideWithOptions}
-        currentMountMode={gps.mountMode}
-        theme={theme}
-      />
-
-      {/* Global App Settings Hub (Profile, Display Theme/HUD, Privacy & Safety, Maps/Backup, APK/Help) */}
-      {isProfileModalOpen && (
-        <Suspense fallback={null}>
-          <RiderProfileModal
-            isOpen={isProfileModalOpen}
-            onClose={() => setIsProfileModalOpen(false)}
-            riderName={groupRide.riderName}
-            bikeModel={groupRide.bikeModel}
-            myColor={groupRide.myColor}
-            isOnRadar={groupRide.isOnRadar}
-            onToggleRadar={() => {
-              const turningOn = !groupRide.isOnRadar;
-              if (turningOn && !gps.isTrackingActive) {
-                controls.startGpsTracking();
-              }
-              groupRide.toggleOnRadar(turningOn);
-            }}
-            roomCode={groupRide.roomCode}
-            onJoinRoom={(code) => groupRide.joinRoom(code)}
-            myLocation={myLocation || (gps.currentCoords ? { lat: gps.currentCoords.lat, lon: gps.currentCoords.lon } : null)}
-            activeRoute={analysis}
-            gpsMountOrientation={gps.mountOrientation}
-            onSetMountOrientation={(orient) => controls.setMountOrientation(orient)}
-            backgroundMode={backgroundMode}
-            onSetBackgroundMode={(mode) => setBackgroundMode(mode)}
-            isVoiceBlastMuted={groupRide.isVoiceBlastMuted}
-            onToggleVoiceBlastMuted={() => groupRide.toggleVoiceBlastMuted()}
-            onSaveProfile={(name, bike, color) => groupRide.updateRiderName(name, bike, color)}
-            theme={theme}
-            onToggleTheme={toggleTheme}
-            onOpenGarage={() => setIsGarageOpen(true)}
-            onOpenCloudSync={() => setIsCloudSyncOpen(true)}
-            onOpenPermissions={() => setIsPermissionsModalOpen(true)}
-            onOpenDownloadApp={handleOpenDownloadApp}
-            onOpenFaq={() => setCurrentTab('faq')}
-            onStartupScreenChanged={(screen) => {
-              const label = screen === 'dashboard' ? 'Home' : screen === 'cockpit' ? 'Ride Cockpit' : 'Live Map';
-              setSessionNotice(`Default startup screen saved as ${label} (applies on next launch).`);
-              setTimeout(() => setSessionNotice(null), 3500);
-            }}
-          />
-        </Suspense>
-      )}
-
-      {/* Google Maps Route & Destination Import Modal */}
-      {isGoogleMapsModalOpen && (
-        <Suspense fallback={null}>
-          <GoogleMapsImportModal
-            isOpen={isGoogleMapsModalOpen}
-            onClose={() => {
-              setIsGoogleMapsModalOpen(false);
-              setSharedIntentText(null);
-            }}
-            myLocation={myLocation || (gps.currentCoords ? { lat: gps.currentCoords.lat, lon: gps.currentCoords.lon } : null)}
-            onRouteGenerated={handleRouteGeneratedFromGoogleMaps}
-            theme={theme}
-            unitSystem={unitSystem}
-            isCrewConnected={groupRide.isConnected && groupRide.isOnRadar}
-            initialSharedText={sharedIntentText}
-          />
-        </Suspense>
-      )}
     </div>
   );
 }

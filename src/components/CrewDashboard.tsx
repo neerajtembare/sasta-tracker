@@ -6,7 +6,8 @@ import {
   CrewNotification 
 } from '../hooks/useGroupRide';
 import { triggerHaptic } from '../utils/audioChimes';
-import { readMigratedStorageKey, writeMigratedStorageKey, formatDurationSummary } from '../utils/units';
+import { acquireScreenWakeLock, releaseScreenWakeLock } from '../utils/nativeKeepAlive';
+import { readMigratedStorageKey, writeMigratedStorageKey, removeMigratedStorageKey, formatDurationSummary } from '../utils/units';
 import { getRiderProfile } from '../utils/riderProfile';
 import { CrewLiveMap, MapLayerType } from './CrewLiveMap';
 import { TopMapCapsule } from './TopMapCapsule';
@@ -43,11 +44,12 @@ interface CrewDashboardProps {
   isConnected: boolean;
   members: GroupMemberInfo[];
   sosAlert: SosAlert | null;
+  activeSosAlerts?: SosAlert[];
   crewNotification?: CrewNotification | null;
   onDismissCrewNotification?: () => void;
   onTriggerSos: () => void;
   onCancelSos?: () => void;
-  onDismissSos?: () => void;
+  onDismissSos?: (targetId?: string) => void;
   getFriendInviteUrl?: (friendName?: string) => string;
   onGoToCockpit?: () => void;
   theme?: AppTheme;
@@ -60,7 +62,7 @@ interface CrewDashboardProps {
   isOnRadar?: boolean;
   onToggleRadar?: (enable?: boolean) => void;
   onSendVoiceBlast?: (audioBase64: string, durationMs: number, mimeType?: string) => void;
-  onOpenGarage?: () => void;
+  onGoToRides?: () => void;
   finishedRideSummary?: FinishedRideSummary | null;
   onDismissRideSummary?: () => void;
   onViewTelemetry?: () => void;
@@ -73,7 +75,6 @@ interface CrewDashboardProps {
   onRetryGps?: () => void;
   onTriggerRollCall?: () => void;
   mountMode?: 'handlebar' | 'pocket';
-  onOpenSoloRide?: () => void;
   onGoToDashboard?: () => void;
   onOpenProfile?: () => void;
 }
@@ -93,6 +94,7 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
   isConnected,
   members,
   sosAlert,
+  activeSosAlerts,
   crewNotification = null,
   onDismissCrewNotification,
   onTriggerSos,
@@ -110,7 +112,7 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
   isOnRadar = true,
   onToggleRadar,
   onSendVoiceBlast,
-  onOpenGarage,
+  onGoToRides,
   finishedRideSummary = null,
   onDismissRideSummary,
   onViewTelemetry,
@@ -123,35 +125,18 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
   onRetryGps,
   onTriggerRollCall,
   mountMode = 'handlebar',
-  onOpenSoloRide,
   onGoToDashboard,
   onOpenProfile,
 }) => {
-  // Auto-acquire Screen WakeLock so handlebar phone screen stays on while riding on live map
-  // When user is in Pocket mode, WakeLock is disabled so phone can lock in pocket to save battery
+  // Auto-acquire shared Screen WakeLock lease while riding on live map (disabled in Pocket mode)
   useEffect(() => {
-    let sentinel: any = null;
-    const requestLock = async () => {
-      if (typeof navigator !== 'undefined' && 'wakeLock' in navigator && (isOnRadar || isRecording) && mountMode !== 'pocket') {
-        try {
-          sentinel = await (navigator as any).wakeLock.request('screen');
-        } catch {}
-      }
-    };
     if ((isOnRadar || isRecording) && mountMode !== 'pocket') {
-      requestLock();
+      acquireScreenWakeLock('crew-map').catch(() => {});
+    } else {
+      releaseScreenWakeLock('crew-map').catch(() => {});
     }
-
-    const onVisible = () => {
-      if (document.visibilityState === 'visible' && (isOnRadar || isRecording) && mountMode !== 'pocket') requestLock();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-
     return () => {
-      document.removeEventListener('visibilitychange', onVisible);
-      try {
-        sentinel?.release();
-      } catch {}
+      releaseScreenWakeLock('crew-map').catch(() => {});
     };
   }, [isOnRadar, isRecording, mountMode]);
 
@@ -169,7 +154,7 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
 
   const handleChangeMapLayer = (layer: MapLayerType) => {
     setMapLayer(layer);
-    writeMigratedStorageKey('throttlelog_map_layer', 'sasta_map_layer', layer);
+    writeMigratedStorageKey({ key: 'throttlelog_map_layer', value: layer, legacyKey: 'sasta_map_layer' });
   };
 
   useEffect(() => {
@@ -195,10 +180,9 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
     setTrailedRiderId(targetId);
     try {
       if (targetId) {
-        writeMigratedStorageKey('throttlelog_trailed_rider_id', 'sasta_trailed_rider_id', targetId);
+        writeMigratedStorageKey({ key: 'throttlelog_trailed_rider_id', value: targetId, legacyKey: 'sasta_trailed_rider_id' });
       } else {
-        localStorage.removeItem('throttlelog_trailed_rider_id');
-        localStorage.removeItem('sasta_trailed_rider_id');
+        removeMigratedStorageKey('throttlelog_trailed_rider_id', 'sasta_trailed_rider_id');
       }
     } catch {}
   };
@@ -264,6 +248,7 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
           onTrailRider={handleTrailRider}
           members={members}
           sosAlert={sosAlert}
+          activeSosAlerts={activeSosAlerts}
           theme={theme}
           onCancelSos={onCancelSos}
           onDismissSos={onDismissSos}
@@ -276,7 +261,6 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
           externalMapLayer={mapLayer}
           onChangeMapLayer={handleChangeMapLayer}
           onSendCallout={onSendCallout}
-          onOpenProfile={onOpenProfile}
           hasActiveCallout={!!activeCallout}
         />
       </div>
@@ -286,14 +270,11 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
       ───────────────────────────────────────────────────────────── */}
       <TopMapCapsule
         onOpenDrawer={() => setIsDrawerOpen(true)}
-        onOpenProfile={onOpenProfile ?? (() => {})}
         isConnected={isConnected}
         isOnRadar={isOnRadar}
         onToggleRadar={onToggleRadar}
         isTrackingActive={isTrackingActive}
         onlineCount={onlineCount}
-        riderName={riderName}
-        myColor={myColor}
         theme={theme}
         isVisible={isTopBarVisible || !!gpsError || !isTrackingActive || !!sosAlert || !!crewNotification || !!activeCallout}
       />
@@ -538,18 +519,15 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
         bikeModel={bikeModel}
         myColor={myColor}
         onShareWhatsApp={handleShareWhatsApp}
-        onOpenGarage={() => {
-          onOpenGarage?.();
+        onOpenRides={() => {
+          onGoToRides?.();
         }}
         onOpenCockpit={() => {
           onGoToCockpit?.();
         }}
         isOnRadar={isOnRadar}
-        onToggleRadar={onToggleRadar}
         isTrackingActive={isTrackingActive}
-        onToggleTracking={onToggleTracking}
         onTriggerRollCall={onTriggerRollCall}
-        onOpenSoloRide={onOpenSoloRide}
         onOpenDashboard={onGoToDashboard}
         onOpenSettings={onOpenProfile}
       />

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   ShieldCheck,
   MapPin,
@@ -24,6 +24,12 @@ import {
   checkNativeLocationPermission,
   openNativeAppSettings,
 } from '../utils/nativeKeepAlive';
+import {
+  BackgroundTrackingMode,
+  getBackgroundTrackingMode,
+  setBackgroundTrackingMode,
+  markPermissionsSetupCompleted,
+} from '../utils/riderProfile';
 
 interface PermissionsModalProps {
   isOpen: boolean;
@@ -32,7 +38,7 @@ interface PermissionsModalProps {
   onApplyBackgroundMode?: (mode: 'keep_running' | 'stop_on_exit') => void;
 }
 
-export type BackgroundTrackingMode = 'keep_running' | 'stop_on_exit';
+export type { BackgroundTrackingMode };
 
 export const PermissionsModal: React.FC<PermissionsModalProps> = ({
   isOpen,
@@ -51,36 +57,74 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   // Background tracking choice
-  const [backgroundMode, setBackgroundMode] = useState<BackgroundTrackingMode>(() => {
-    try {
-      return (localStorage.getItem('throttlelog_background_mode') as BackgroundTrackingMode) || 'keep_running';
-    } catch {
-      return 'keep_running';
-    }
-  });
+  const [backgroundMode, setBackgroundMode] = useState<BackgroundTrackingMode>(getBackgroundTrackingMode);
 
   const [isRequesting, setIsRequesting] = useState<boolean>(false);
+  const permissionStatusesRef = useRef<any[]>([]);
+  const statusNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
+
+  const clearPermissionListeners = useCallback(() => {
+    for (const statusObj of permissionStatusesRef.current) {
+      try {
+        statusObj.onchange = null;
+      } catch {}
+    }
+    permissionStatusesRef.current = [];
+  }, []);
+
+  const scheduleStatusNoticeClear = useCallback((delayMs: number = 3000) => {
+    if (statusNoticeTimerRef.current) {
+      clearTimeout(statusNoticeTimerRef.current);
+    }
+    statusNoticeTimerRef.current = setTimeout(() => {
+      statusNoticeTimerRef.current = null;
+      if (isMountedRef.current) {
+        setStatusNotice(null);
+      }
+    }, delayMs);
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      clearPermissionListeners();
+      if (statusNoticeTimerRef.current) {
+        clearTimeout(statusNoticeTimerRef.current);
+        statusNoticeTimerRef.current = null;
+      }
+    };
+  }, [clearPermissionListeners]);
 
   // Probe permissions
-  const refreshPermissionStates = async () => {
+  const refreshPermissionStates = useCallback(async () => {
+    clearPermissionListeners();
+
     // 1. Native Location Probe
     try {
       const locStatus = await checkNativeLocationPermission();
+      if (!isMountedRef.current) return;
       setHasFineLocation(locStatus.fine);
       setHasCoarseLocation(locStatus.coarse);
     } catch {
       // Web fallback
       if (typeof navigator !== 'undefined' && 'permissions' in navigator) {
         navigator.permissions.query({ name: 'geolocation' as PermissionName }).then(res => {
+          if (!isMountedRef.current) return;
           setHasFineLocation(res.state === 'granted');
           setHasCoarseLocation(res.state === 'granted');
           res.onchange = () => {
+            if (!isMountedRef.current) return;
             setHasFineLocation(res.state === 'granted');
             setHasCoarseLocation(res.state === 'granted');
           };
+          permissionStatusesRef.current.push(res);
         }).catch(() => {
-          setHasFineLocation(null);
-          setHasCoarseLocation(null);
+          if (isMountedRef.current) {
+            setHasFineLocation(null);
+            setHasCoarseLocation(null);
+          }
         });
       }
     }
@@ -88,14 +132,22 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
     // 2. Microphone Probe
     if (typeof navigator !== 'undefined' && 'permissions' in navigator) {
       navigator.permissions.query({ name: 'microphone' as PermissionName }).then(res => {
+        if (!isMountedRef.current) return;
         setHasMic(res.state === 'granted');
-        res.onchange = () => setHasMic(res.state === 'granted');
-      }).catch(() => setHasMic(null));
+        res.onchange = () => {
+          if (isMountedRef.current) {
+            setHasMic(res.state === 'granted');
+          }
+        };
+        permissionStatusesRef.current.push(res);
+      }).catch(() => {
+        if (isMountedRef.current) setHasMic(null);
+      });
     }
 
     // 3. Battery Optimization
     checkBatteryOptimizationStatus().then(exempt => {
-      setIsBatteryExempt(exempt);
+      if (isMountedRef.current) setIsBatteryExempt(exempt);
     }).catch(() => { });
 
     // 4. Motion permission
@@ -106,10 +158,13 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
         setHasMotion(true);
       }
     }
-  };
+  }, [clearPermissionListeners]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      clearPermissionListeners();
+      return;
+    }
     refreshPermissionStates();
 
     // Re-check permissions when user switches back from Phone Settings
@@ -117,8 +172,11 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
       refreshPermissionStates();
     };
     window.addEventListener('focus', handleFocus);
-    return () => window.removeEventListener('focus', handleFocus);
-  }, [isOpen]);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      clearPermissionListeners();
+    };
+  }, [isOpen, refreshPermissionStates, clearPermissionListeners]);
 
   if (!isOpen) return null;
 
@@ -136,7 +194,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
       await openNativeAppSettings();
     } else {
       setStatusNotice('Precise GPS permission granted!');
-      setTimeout(() => setStatusNotice(null), 3000);
+      scheduleStatusNoticeClear(3000);
     }
   };
 
@@ -157,7 +215,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
     } catch {
       await openNativeAppSettings();
     }
-    setTimeout(() => setStatusNotice(null), 3000);
+    scheduleStatusNoticeClear(3000);
   };
 
   // Handler for Battery Optimization card click
@@ -167,7 +225,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
     await requestBatteryOptimizationExemption();
     const exempt = await checkBatteryOptimizationStatus();
     setIsBatteryExempt(exempt);
-    setTimeout(() => setStatusNotice(null), 3000);
+    scheduleStatusNoticeClear(3000);
   };
 
   // Open App Settings directly
@@ -184,6 +242,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
     try {
       // 1. Request Native Location
       const locGranted = await requestNativeLocationPermission();
+      let webGeoGranted = false;
 
       // Also request browser Geolocation to ensure Chromium WebView allows GPS watch
       if (typeof navigator !== 'undefined' && navigator.geolocation) {
@@ -195,6 +254,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
               maximumAge: 0,
             });
           });
+          webGeoGranted = true;
           setHasFineLocation(true);
         } catch { }
       }
@@ -229,17 +289,15 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
       }
 
       // Save preferences
-      try {
-        localStorage.setItem('throttlelog_background_mode', backgroundMode);
-        localStorage.setItem('throttlelog_permissions_setup_completed', 'true');
-      } catch { }
+      setBackgroundTrackingMode(backgroundMode);
+      markPermissionsSetupCompleted();
 
       if (onApplyBackgroundMode) {
         onApplyBackgroundMode(backgroundMode);
       }
 
       // If location is still not granted, guide the user to settings instead of leaving them stranded
-      if (!locGranted && !hasFineLocation) {
+      if (!locGranted && !webGeoGranted && !hasFineLocation) {
         setStatusNotice('Location is still restricted. Opening Settings to enable "Use precise location"...');
         await openNativeAppSettings();
         return;
@@ -253,10 +311,8 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
 
   const handleSkip = () => {
     triggerHaptic(20);
-    try {
-      localStorage.setItem('throttlelog_background_mode', backgroundMode);
-      localStorage.setItem('throttlelog_permissions_setup_completed', 'true');
-    } catch { }
+    setBackgroundTrackingMode(backgroundMode);
+    markPermissionsSetupCompleted();
     if (onApplyBackgroundMode) {
       onApplyBackgroundMode(backgroundMode);
     }

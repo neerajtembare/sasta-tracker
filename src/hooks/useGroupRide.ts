@@ -284,9 +284,22 @@ export function useGroupRide() {
   const [statusMessage, setStatusMessage] = useState<string>('Solo Private Mode • Hidden from Crew Radar');
   const [isConnected, setIsConnected] = useState<boolean>(false);
 
-  // 3. Live Crew Members Map (populated exclusively by real live rider signals)
+  // 3. Live Crew Members & Concurrent SOS Alerts
   const [members, setMembers] = useState<Map<string, GroupMemberInfo>>(new Map());
-  const [sosAlert, setSosAlert] = useState<SosAlert | null>(null);
+  const [sosAlertsMap, setSosAlertsMap] = useState<Map<string, SosAlert>>(new Map());
+  const sosAlertsRef = useRef<Map<string, SosAlert>>(sosAlertsMap);
+  sosAlertsRef.current = sosAlertsMap;
+
+  const commitSosAlerts = useCallback((next: Map<string, SosAlert>) => {
+    sosAlertsRef.current = next;
+    setSosAlertsMap(next);
+  }, []);
+
+  const activeSosAlerts = useMemo(
+    () => Array.from(sosAlertsMap.values()).sort((a, b) => b.timestamp - a.timestamp),
+    [sosAlertsMap]
+  );
+  const sosAlert = activeSosAlerts[0] ?? null;
   const sosAlertRef = useRef<SosAlert | null>(sosAlert);
   sosAlertRef.current = sosAlert;
 
@@ -344,9 +357,13 @@ export function useGroupRide() {
 
   useEffect(() => {
     if (typeof navigator === 'undefined') return;
+    let cancelled = false;
+    let attachedBattery: any = null;
+    let updateHandler: (() => void) | null = null;
     try {
       if ('getBattery' in navigator) {
         (navigator as any).getBattery().then((battery: any) => {
+          if (cancelled || !battery) return;
           const update = () => {
             const level = Math.round(battery.level * 100);
             const charging = battery.charging;
@@ -355,11 +372,22 @@ export function useGroupRide() {
             setMyBattery({ level, isCharging: charging });
           };
           update();
+          attachedBattery = battery;
+          updateHandler = update;
           battery.addEventListener('levelchange', update);
           battery.addEventListener('chargingchange', update);
         }).catch(() => {});
       }
     } catch {}
+    return () => {
+      cancelled = true;
+      if (attachedBattery && updateHandler) {
+        try {
+          attachedBattery.removeEventListener('levelchange', updateHandler);
+          attachedBattery.removeEventListener('chargingchange', updateHandler);
+        } catch {}
+      }
+    };
   }, []);
 
   const membersRef = useRef<Map<string, GroupMemberInfo>>(members);
@@ -536,8 +564,9 @@ export function useGroupRide() {
         Number.isFinite(alert.lon)
       ) {
         const senderName = alert.fromName && alert.fromName.trim() ? alert.fromName.trim() : 'a squad member';
-        sosAlertRef.current = alert;
-        setSosAlert(alert);
+        const nextAlerts = new Map(sosAlertsRef.current);
+        nextAlerts.set(alert.fromId, alert);
+        commitSosAlerts(nextAlerts);
         playSosChime();
         triggerHaptic([150, 60, 150, 60, 300]);
         speakAlert(`Emergency! S O S alert from ${senderName}! Pull over and check map immediately!`, {
@@ -548,19 +577,28 @@ export function useGroupRide() {
       }
     } else if (data.type === 'SOS_CANCEL') {
       const clearerId = typeof data.payload?.fromId === 'string' ? data.payload.fromId.trim() : '';
-      const currentSos = sosAlertRef.current;
-      if (!currentSos || !clearerId) return;
+      const targetId = typeof data.payload?.targetId === 'string' && data.payload.targetId.trim()
+        ? data.payload.targetId.trim()
+        : clearerId;
+      if (!clearerId || sosAlertsRef.current.size === 0) return;
+
+      const isAuthorizedLeader = Boolean(leaderIdRef.current && clearerId === leaderIdRef.current);
+      const nextAlerts = new Map(sosAlertsRef.current);
+      const resolvedTargetId = nextAlerts.has(targetId)
+        ? targetId
+        : (isAuthorizedLeader ? (sosAlertRef.current?.fromId || '') : '');
+      const currentSos = resolvedTargetId ? nextAlerts.get(resolvedTargetId) : undefined;
+      if (!currentSos) return;
 
       const isOriginalSender = Boolean(currentSos.fromId && clearerId === currentSos.fromId);
-      const isAuthorizedLeader = Boolean(leaderIdRef.current && clearerId === leaderIdRef.current);
       if (!isOriginalSender && !isAuthorizedLeader) {
         console.warn('Rejected unauthorized SOS_CANCEL from', clearerId);
         return;
       }
 
       const clearerName = (data.payload && data.payload.fromName) || 'Squad Member';
-      sosAlertRef.current = null;
-      setSosAlert(null);
+      nextAlerts.delete(resolvedTargetId);
+      commitSosAlerts(nextAlerts);
       playWaypointChime();
       triggerHaptic(50);
       speakAlert(`Emergency alert cleared by ${clearerName}. All riders safe.`);
@@ -750,8 +788,9 @@ export function useGroupRide() {
 
     let cancelled = false;
 
-    // Reset member cache & leader key when joining/switching squad
+    // Reset member cache, active SOS alerts, & leader key when joining/switching squad
     commitMembers(new Map());
+    commitSosAlerts(new Map());
     lastVoiceBlastBySenderRef.current.clear();
     setIsConnected(false);
     setConnectionStatus('connecting');
@@ -781,8 +820,11 @@ export function useGroupRide() {
         });
         if (cancelled) return;
 
+        const safeIdPrefix = profile.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12) || 'rider';
+        const sessionClientId = `tl_${safeIdPrefix}_${Math.random().toString(36).slice(2, 8)}`;
+
         client = new SimpleMqttClient({
-          clientId: profile.id,
+          clientId: sessionClientId,
           will: {
             topic: cryptoCtx.topic,
             payload: willEnvelope,
@@ -1155,8 +1197,9 @@ export function useGroupRide() {
       lon: loc.lon,
       timestamp: Date.now(),
     };
-    sosAlertRef.current = alert;
-    setSosAlert(alert);
+    const nextAlerts = new Map(sosAlertsRef.current);
+    nextAlerts.set(profile.id, alert);
+    commitSosAlerts(nextAlerts);
     broadcastPayload({
       type: 'SOS_PING',
       payload: alert,
@@ -1170,7 +1213,7 @@ export function useGroupRide() {
         : '🚨 Emergency S O S broadcast (awaiting live GPS fix)',
       'alert'
     );
-  }, [profile.id, profile.name, broadcastPayload, postCrewNotification]);
+  }, [profile.id, profile.name, broadcastPayload, postCrewNotification, commitSosAlerts]);
 
   const cancelSos = useCallback(() => {
     const senderName = profile.name && profile.name.trim() ? profile.name.trim() : 'Rider';
@@ -1182,25 +1225,33 @@ export function useGroupRide() {
         timestamp: Date.now(),
       },
     });
-    sosAlertRef.current = null;
-    setSosAlert(null);
+    const nextAlerts = new Map(sosAlertsRef.current);
+    nextAlerts.delete(profile.id);
+    commitSosAlerts(nextAlerts);
     triggerHaptic([100, 50, 100]);
     postCrewNotification(`🟢 You cancelled the emergency SOS alert. Squad notified.`, 'info');
     speakAlert(`Emergency S O S cancelled. Squad notified you are safe.`);
-  }, [profile.id, profile.name, broadcastPayload, postCrewNotification]);
+  }, [profile.id, profile.name, broadcastPayload, postCrewNotification, commitSosAlerts]);
 
-  const dismissSos = useCallback(() => {
+  const dismissSos = useCallback((targetId?: string) => {
+    const resolvedId = typeof targetId === 'string' ? targetId : undefined;
+    const targetAlert = resolvedId
+      ? sosAlertsRef.current.get(resolvedId)
+      : sosAlertRef.current;
+    if (!targetAlert) return;
+
     // Authoritatively verify sender identity by riderId when present; fall back to name only for legacy packets
-    const isMine = sosAlert?.fromId
-      ? sosAlert.fromId === profile.id
-      : Boolean(sosAlert?.fromName && sosAlert.fromName === profile.name);
+    const isMine = targetAlert.fromId
+      ? targetAlert.fromId === profile.id
+      : Boolean(targetAlert.fromName && targetAlert.fromName === profile.name);
     if (isMine) {
       cancelSos();
-    } else {
-      sosAlertRef.current = null;
-      setSosAlert(null);
+    } else if (targetAlert.fromId) {
+      const nextAlerts = new Map(sosAlertsRef.current);
+      nextAlerts.delete(targetAlert.fromId);
+      commitSosAlerts(nextAlerts);
     }
-  }, [sosAlert, profile.name, profile.id, cancelSos]);
+  }, [profile.name, profile.id, cancelSos, commitSosAlerts]);
 
   const loginRider = useCallback((name: string, bikeModel?: string, color?: string, squadName?: string) => {
     const cleanName = (name && name.trim()) || 'Rider';
@@ -1447,6 +1498,7 @@ export function useGroupRide() {
     addSquadFriend,
     getFriendInviteUrl,
     sosAlert,
+    activeSosAlerts,
     crewNotification,
     dismissCrewNotification: () => setCrewNotification(null),
     activeVoiceBlast,

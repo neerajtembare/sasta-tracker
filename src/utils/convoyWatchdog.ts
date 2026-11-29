@@ -16,6 +16,7 @@
 import { GroupMemberInfo } from '../hooks/useGroupRide';
 import { playWarningChime, playChime, triggerHaptic } from './audioChimes';
 import { speakAlert } from './tts';
+import { haversineDistance, calculateForwardBearing } from './gpxParser';
 
 export interface ConvoyWatchdogOptions {
   sessionKey?: string;
@@ -46,33 +47,12 @@ export interface ConvoyWatchdogOptions {
 /**
  * Great-circle distance between two GPS coordinates in meters (Haversine)
  */
-export function getDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371e3;
-  const phi1 = (lat1 * Math.PI) / 180;
-  const phi2 = (lat2 * Math.PI) / 180;
-  const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
-  const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
-
-  const a =
-    Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
-    Math.cos(phi1) * Math.cos(phi2) * Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
-}
+export const getDistanceMeters = haversineDistance;
 
 /**
  * Initial bearing from coordinate 1 to coordinate 2 (0°–360°)
  */
-export function getBearing(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const phi1 = (lat1 * Math.PI) / 180;
-  const phi2 = (lat2 * Math.PI) / 180;
-  const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
-
-  const y = Math.sin(deltaLambda) * Math.cos(phi2);
-  const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(deltaLambda);
-  const theta = Math.atan2(y, x);
-  return ((theta * 180) / Math.PI + 360) % 360;
-}
+export const getBearing = calculateForwardBearing;
 
 /**
  * Cross-track perpendicular distance from a point to a polyline route in meters.

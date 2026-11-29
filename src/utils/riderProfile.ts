@@ -1,11 +1,87 @@
 import { getGarageRides, SavedRide } from './storage';
 import { getSavedIdentity, saveIdentity } from './cookieStorage';
+import { readMigratedStorageKey, writeMigratedStorageKey } from './units';
 
 export type StartupScreen = 'dashboard' | 'cockpit' | 'map';
 export type DefaultMountMode = 'handlebar' | 'pocket';
 export type MountOrientationPref = 'auto' | 'portrait' | 'landscape';
 export type DefaultMapLayer = 'dark' | 'streets' | 'satellite' | 'sunlight';
 export type DefaultMapOrientation = 'course' | 'north';
+export type BackgroundTrackingMode = 'keep_running' | 'stop_on_exit';
+
+const KEY_VOICE_FEEDBACK_V1 = 'throttlelog_voice_feedback_v1';
+const KEY_VOICE_FEEDBACK_CURR = 'throttlelog_voice_feedback';
+const KEY_VOICE_FEEDBACK_LEGACY = 'sasta_voice_feedback';
+const KEY_STOP_INTENT_V1 = 'throttlelog_stop_intent_v1';
+const KEY_BACKGROUND_MODE = 'throttlelog_background_mode';
+const KEY_PERMISSIONS_COMPLETED = 'throttlelog_permissions_setup_completed';
+
+export function getVoiceCalloutsEnabled(): boolean {
+  if (typeof localStorage === 'undefined') return true;
+  try {
+    const v1 = localStorage.getItem(KEY_VOICE_FEEDBACK_V1);
+    if (v1 !== null) return v1 !== 'false';
+    const legacy = localStorage.getItem(KEY_VOICE_FEEDBACK_CURR) ?? localStorage.getItem(KEY_VOICE_FEEDBACK_LEGACY);
+    if (legacy !== null) return legacy === 'true';
+  } catch {}
+  return true;
+}
+
+export function setVoiceCalloutsEnabledPref(enabled: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEY_VOICE_FEEDBACK_V1, String(enabled));
+  } catch {}
+}
+
+export function getStopIntentEnabled(): boolean {
+  if (typeof localStorage === 'undefined') return true;
+  try {
+    return localStorage.getItem(KEY_STOP_INTENT_V1) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function setStopIntentEnabledPref(enabled: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEY_STOP_INTENT_V1, String(enabled));
+  } catch {}
+}
+
+export function getBackgroundTrackingMode(): BackgroundTrackingMode {
+  if (typeof localStorage === 'undefined') return 'keep_running';
+  try {
+    const saved = localStorage.getItem(KEY_BACKGROUND_MODE);
+    return saved === 'stop_on_exit' ? 'stop_on_exit' : 'keep_running';
+  } catch {
+    return 'keep_running';
+  }
+}
+
+export function setBackgroundTrackingMode(mode: BackgroundTrackingMode): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEY_BACKGROUND_MODE, mode);
+  } catch {}
+}
+
+export function hasCompletedPermissionsSetup(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    return localStorage.getItem(KEY_PERMISSIONS_COMPLETED) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function markPermissionsSetupCompleted(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEY_PERMISSIONS_COMPLETED, 'true');
+  } catch {}
+}
 
 export interface RiderProfileData {
   callsign: string;
@@ -97,12 +173,12 @@ export function getRiderProfile(): RiderProfileData {
         mountOrientation = savedMountOrient;
       }
 
-      const savedMapLayer = localStorage.getItem(STORAGE_KEY_MAP_LAYER) || localStorage.getItem(LEGACY_KEY_MAP_LAYER);
+      const savedMapLayer = readMigratedStorageKey(STORAGE_KEY_MAP_LAYER, LEGACY_KEY_MAP_LAYER);
       if (savedMapLayer === 'dark' || savedMapLayer === 'streets' || savedMapLayer === 'satellite' || savedMapLayer === 'sunlight') {
         defaultMapLayer = savedMapLayer;
       }
 
-      const savedMapOrient = localStorage.getItem(STORAGE_KEY_MAP_ORIENT) || localStorage.getItem(LEGACY_KEY_MAP_ORIENT);
+      const savedMapOrient = readMigratedStorageKey(STORAGE_KEY_MAP_ORIENT, LEGACY_KEY_MAP_ORIENT);
       if (savedMapOrient === 'course' || savedMapOrient === 'north') {
         defaultMapOrientation = savedMapOrient;
       }
@@ -175,13 +251,19 @@ export function saveRiderProfile(updates: Partial<RiderProfileData>): RiderProfi
       }
 
       if (updates.defaultMapLayer !== undefined) {
-        localStorage.setItem(STORAGE_KEY_MAP_LAYER, updates.defaultMapLayer);
-        localStorage.setItem(LEGACY_KEY_MAP_LAYER, updates.defaultMapLayer);
+        writeMigratedStorageKey({
+          key: STORAGE_KEY_MAP_LAYER,
+          value: updates.defaultMapLayer,
+          legacyKey: LEGACY_KEY_MAP_LAYER,
+        });
       }
 
       if (updates.defaultMapOrientation !== undefined) {
-        localStorage.setItem(STORAGE_KEY_MAP_ORIENT, updates.defaultMapOrientation);
-        localStorage.setItem(LEGACY_KEY_MAP_ORIENT, updates.defaultMapOrientation);
+        writeMigratedStorageKey({
+          key: STORAGE_KEY_MAP_ORIENT,
+          value: updates.defaultMapOrientation,
+          legacyKey: LEGACY_KEY_MAP_ORIENT,
+        });
       }
 
       if (updates.fuelMileageKmpl !== undefined && updates.fuelMileageKmpl > 0) {

@@ -22,16 +22,37 @@ export const CrashAlertModal: React.FC<CrashAlertModalProps> = ({
 }) => {
   const isLight = theme === 'light';
   const [secondsRemaining, setSecondsRemaining] = useState(30);
-  const sirenIntervalRef = useRef<any>(null);
+  const sirenIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const hasDispatchedRef = useRef(false);
+  const hasTickedRef = useRef(false);
   const onConfirmSosRef = useRef(onConfirmSos);
   onConfirmSosRef.current = onConfirmSos;
 
+  const stopSirenAndDispatch = () => {
+    if (hasDispatchedRef.current) return;
+    hasDispatchedRef.current = true;
+    if (sirenIntervalRef.current) {
+      clearInterval(sirenIntervalRef.current);
+      sirenIntervalRef.current = null;
+    }
+    onConfirmSosRef.current();
+  };
+
   useEffect(() => {
     if (!isOpen) {
+      hasDispatchedRef.current = false;
+      hasTickedRef.current = false;
       setSecondsRemaining(30);
-      if (sirenIntervalRef.current) clearInterval(sirenIntervalRef.current);
+      if (sirenIntervalRef.current) {
+        clearInterval(sirenIntervalRef.current);
+        sirenIntervalRef.current = null;
+      }
       return;
     }
+
+    hasDispatchedRef.current = false;
+    hasTickedRef.current = false;
+    setSecondsRemaining(30);
 
     // Play urgent siren chime & haptic immediately
     playSosChime();
@@ -44,22 +65,23 @@ export const CrashAlertModal: React.FC<CrashAlertModalProps> = ({
     }, 5000);
 
     const timer = setInterval(() => {
-      setSecondsRemaining(prev => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          if (sirenIntervalRef.current) clearInterval(sirenIntervalRef.current);
-          setTimeout(() => onConfirmSosRef.current(), 0);
-          return 0;
-        }
-        return prev - 1;
-      });
+      hasTickedRef.current = true;
+      setSecondsRemaining(prev => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
 
     return () => {
       clearInterval(timer);
-      if (sirenIntervalRef.current) clearInterval(sirenIntervalRef.current);
+      if (sirenIntervalRef.current) {
+        clearInterval(sirenIntervalRef.current);
+        sirenIntervalRef.current = null;
+      }
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !hasTickedRef.current || secondsRemaining > 0) return;
+    stopSirenAndDispatch();
+  }, [isOpen, secondsRemaining]);
 
   if (!isOpen) return null;
 
@@ -118,10 +140,7 @@ export const CrashAlertModal: React.FC<CrashAlertModalProps> = ({
           {/* Big Red Instant SOS Button */}
           <button
             type="button"
-            onClick={() => {
-              if (sirenIntervalRef.current) clearInterval(sirenIntervalRef.current);
-              onConfirmSos();
-            }}
+            onClick={stopSirenAndDispatch}
             className="w-full h-12 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-rose-950 cursor-pointer transition-all active:scale-95"
           >
             <AlertTriangle className="w-4 h-4" />

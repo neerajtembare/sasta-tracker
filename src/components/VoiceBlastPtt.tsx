@@ -26,14 +26,30 @@ export const VoiceBlastPttButton: React.FC<VoiceBlastPttButtonProps> = ({
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [micError, setMicError] = useState<string | null>(null);
 
-  const timerRef = useRef<any>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const micErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pressStartTimeRef = useRef<number>(0);
-  const isHoldingRef = useRef<boolean>(false);
+  const activePointerIdRef = useRef<number | null>(null);
+  const releaseCleanupRef = useRef<(() => void) | null>(null);
+  const isRecordingRef = useRef(false);
+  const isStartingRef = useRef(false);
+  const pendingCancelRef = useRef(false);
+  const isMountedRef = useRef(true);
 
-  // Clear timer on unmount
+  isRecordingRef.current = isRecording;
+
+  // Clear timer, global pointer listener, and abort any active capture on unmount
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      pendingCancelRef.current = true;
+      if (releaseCleanupRef.current) {
+        releaseCleanupRef.current();
+        releaseCleanupRef.current = null;
+      }
       if (timerRef.current) clearInterval(timerRef.current);
+      if (micErrorTimerRef.current) clearTimeout(micErrorTimerRef.current);
       if (pttRecorder.recording) {
         pttRecorder.cancel();
       }
@@ -41,22 +57,43 @@ export const VoiceBlastPttButton: React.FC<VoiceBlastPttButtonProps> = ({
   }, []);
 
   const handleStartRecording = useCallback(async () => {
-    if (disabled || isRecording) return;
+    if (disabled || isRecordingRef.current || isStartingRef.current) return;
+    isStartingRef.current = true;
+    pendingCancelRef.current = false;
     setMicError(null);
-    pressStartTimeRef.current = Date.now();
+    if (micErrorTimerRef.current) {
+      clearTimeout(micErrorTimerRef.current);
+      micErrorTimerRef.current = null;
+    }
 
     try {
       await requestNativeMicrophonePermission();
+      if (!isMountedRef.current || pendingCancelRef.current) {
+        return;
+      }
+
       const started = await pttRecorder.start((result: VoiceRecordingResult) => {
         // Auto-stop at 8s limit
-        setIsRecording(false);
-        if (timerRef.current) clearInterval(timerRef.current);
+        if (isMountedRef.current) {
+          setIsRecording(false);
+        }
+        isRecordingRef.current = false;
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
         if (result && result.audioBase64) {
           onSendVoiceBlast(result.audioBase64, result.durationMs, result.mimeType);
         }
       });
 
+      if (!isMountedRef.current || pendingCancelRef.current) {
+        if (started) pttRecorder.cancel();
+        return;
+      }
+
       if (started) {
+        isRecordingRef.current = true;
         setIsRecording(true);
         setRecordSeconds(0);
         if (timerRef.current) clearInterval(timerRef.current);
@@ -66,20 +103,33 @@ export const VoiceBlastPttButton: React.FC<VoiceBlastPttButtonProps> = ({
       }
     } catch (err: any) {
       console.warn('Microphone start error:', err);
-      setIsRecording(false);
-      const isDenied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
-      setMicError(isDenied ? 'Mic access denied. Please allow microphone permission in phone settings.' : 'Could not access mic.');
-      triggerHaptic(50);
-      setTimeout(() => setMicError(null), 4000);
+      isRecordingRef.current = false;
+      if (isMountedRef.current) {
+        setIsRecording(false);
+        const isDenied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
+        setMicError(isDenied ? 'Mic access denied. Please allow microphone permission in phone settings.' : 'Could not access mic.');
+        triggerHaptic(50);
+        micErrorTimerRef.current = setTimeout(() => {
+          micErrorTimerRef.current = null;
+          if (isMountedRef.current) setMicError(null);
+        }, 4000);
+      }
+    } finally {
+      isStartingRef.current = false;
     }
-  }, [disabled, isRecording, onSendVoiceBlast]);
+  }, [disabled, onSendVoiceBlast]);
 
   const handleStopAndSend = useCallback(async () => {
-    if (!isRecording) return;
+    if (isStartingRef.current && !isRecordingRef.current) {
+      pendingCancelRef.current = true;
+      return;
+    }
+    if (!isRecordingRef.current && !pttRecorder.recording) return;
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    isRecordingRef.current = false;
     setIsRecording(false);
 
     try {
@@ -90,52 +140,74 @@ export const VoiceBlastPttButton: React.FC<VoiceBlastPttButtonProps> = ({
     } catch (err) {
       console.warn('Microphone stop error:', err);
     }
-  }, [isRecording, onSendVoiceBlast]);
+  }, [onSendVoiceBlast]);
 
   const handleCancel = useCallback((e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    pendingCancelRef.current = true;
+    activePointerIdRef.current = null;
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    isRecordingRef.current = false;
     setIsRecording(false);
     pttRecorder.cancel();
     triggerHaptic(25);
   }, []);
 
-  // 1-Tap Toggle for riding gloves
-  const handleTap = (e: React.MouseEvent) => {
-    e.preventDefault();
-    if (isHoldingRef.current) {
-      isHoldingRef.current = false;
-      return;
+  // Track pointerup/pointercancel globally while pressed so hold-to-talk still finishes
+  // cleanly even when React swaps the idle button for the recording pill mid-hold
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (disabled || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (activePointerIdRef.current !== null) return;
+    activePointerIdRef.current = e.pointerId;
+    pressStartTimeRef.current = Date.now();
+
+    if (typeof window !== 'undefined') {
+      if (releaseCleanupRef.current) releaseCleanupRef.current();
+      const pointerId = e.pointerId;
+      const cleanup = () => {
+        window.removeEventListener('pointerup', onWinPointerUp);
+        window.removeEventListener('pointercancel', onWinPointerCancel);
+        if (releaseCleanupRef.current === cleanup) {
+          releaseCleanupRef.current = null;
+        }
+      };
+      const onWinPointerUp = (upEvt: PointerEvent) => {
+        if (upEvt.pointerId !== pointerId) return;
+        cleanup();
+        activePointerIdRef.current = null;
+        const elapsed = Date.now() - pressStartTimeRef.current;
+        if (elapsed >= 450 && (isRecordingRef.current || isStartingRef.current)) {
+          handleStopAndSend();
+        }
+      };
+      const onWinPointerCancel = (cancelEvt: PointerEvent) => {
+        if (cancelEvt.pointerId !== pointerId) return;
+        cleanup();
+        activePointerIdRef.current = null;
+        if (isStartingRef.current) {
+          pendingCancelRef.current = true;
+        }
+      };
+      window.addEventListener('pointerup', onWinPointerUp);
+      window.addEventListener('pointercancel', onWinPointerCancel);
+      releaseCleanupRef.current = cleanup;
     }
 
-    if (!isRecording) {
+    if (!isRecordingRef.current && !isStartingRef.current) {
+      handleStartRecording();
+    }
+  };
+
+  // Keyboard activation fallback (mouse/touch uses unified Pointer Events above)
+  const handleClick = (e: React.MouseEvent) => {
+    if (e.detail !== 0) return;
+    if (!isRecordingRef.current && !isStartingRef.current) {
       handleStartRecording();
     } else {
       handleStopAndSend();
-    }
-  };
-
-  // Touch & Hold support
-  const handleTouchStart = () => {
-    // Only engage hold if not already recording in tap-mode
-    if (!isRecording) {
-      isHoldingRef.current = true;
-      handleStartRecording();
-    }
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    if (isHoldingRef.current && isRecording) {
-      const elapsed = Date.now() - pressStartTimeRef.current;
-      // If held for more than 400ms, release sends it
-      if (elapsed > 400) {
-        e.preventDefault();
-        isHoldingRef.current = false;
-        handleStopAndSend();
-      }
     }
   };
 
@@ -175,10 +247,9 @@ export const VoiceBlastPttButton: React.FC<VoiceBlastPttButtonProps> = ({
       <button
         type="button"
         disabled={disabled}
-        onClick={handleTap}
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-        className={`rounded-xl font-mono text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-md transition-all active:scale-95 select-none ${
+        onClick={handleClick}
+        onPointerDown={handlePointerDown}
+        className={`rounded-xl font-mono text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-md transition-all active:scale-95 select-none touch-none ${
           compact
             ? isLight
               ? 'h-8 px-2 sm:px-2.5 bg-cyan-50 hover:bg-cyan-100 border border-cyan-300 text-cyan-800'

@@ -44,6 +44,132 @@ interface ThrottleLogNativePlugin {
 }
 
 let webWakeLockSentinel: any = null;
+let nativeKeepOnActive = false;
+let webVisibilityBound = false;
+const activeWakeLockSources = new Set<string>();
+const wakeLockListeners = new Set<(active: boolean) => void>();
+
+function notifyWakeLockListeners(active: boolean) {
+  wakeLockListeners.forEach(fn => {
+    try {
+      fn(active);
+    } catch {}
+  });
+}
+
+function detachWebWakeLockReleaseListener() {
+  if (webWakeLockSentinel && (webWakeLockSentinel as any).__tlReleaseHandler) {
+    try {
+      webWakeLockSentinel.removeEventListener('release', (webWakeLockSentinel as any).__tlReleaseHandler);
+    } catch {}
+    delete (webWakeLockSentinel as any).__tlReleaseHandler;
+  }
+}
+
+async function syncScreenWakeLock(): Promise<boolean> {
+  const shouldKeepOn = activeWakeLockSources.size > 0;
+
+  if (Capacitor.isNativePlatform()) {
+    if (nativeKeepOnActive !== shouldKeepOn) {
+      nativeKeepOnActive = shouldKeepOn;
+      try {
+        await NativeBridge.setKeepScreenOn({ enabled: shouldKeepOn });
+      } catch (e) {
+        console.warn('Set keep screen on warning:', e);
+      }
+    }
+    notifyWakeLockListeners(shouldKeepOn);
+    return shouldKeepOn;
+  }
+
+  if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
+    notifyWakeLockListeners(false);
+    return false;
+  }
+
+  if (shouldKeepOn) {
+    if (!webWakeLockSentinel || webWakeLockSentinel.released) {
+      try {
+        const sentinel = await (navigator as any).wakeLock.request('screen');
+        // Handle lease being released while wakeLock.request was still resolving
+        if (activeWakeLockSources.size === 0) {
+          try {
+            await sentinel.release();
+          } catch {}
+          notifyWakeLockListeners(false);
+          return false;
+        }
+        detachWebWakeLockReleaseListener();
+        const onRelease = () => {
+          if (webWakeLockSentinel === sentinel) {
+            webWakeLockSentinel = null;
+          }
+          notifyWakeLockListeners(false);
+        };
+        (sentinel as any).__tlReleaseHandler = onRelease;
+        sentinel.addEventListener('release', onRelease);
+        webWakeLockSentinel = sentinel;
+      } catch {
+        notifyWakeLockListeners(false);
+        return false;
+      }
+    }
+    notifyWakeLockListeners(true);
+    return true;
+  }
+
+  if (webWakeLockSentinel) {
+    const sentinel = webWakeLockSentinel;
+    webWakeLockSentinel = null;
+    detachWebWakeLockReleaseListener();
+    try {
+      await sentinel.release();
+    } catch {}
+  }
+  notifyWakeLockListeners(false);
+  return false;
+}
+
+function ensureWebVisibilityListener() {
+  if (webVisibilityBound || typeof document === 'undefined' || Capacitor.isNativePlatform()) return;
+  webVisibilityBound = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && activeWakeLockSources.size > 0) {
+      syncScreenWakeLock().catch(() => {});
+    }
+  });
+}
+
+/**
+ * Acquires a leased screen WakeLock for a specific source ID (e.g. 'gps-recording', 'crew-map').
+ * Screen stays awake as long as at least one lease remains active.
+ */
+export async function acquireScreenWakeLock(sourceId: string): Promise<boolean> {
+  ensureWebVisibilityListener();
+  activeWakeLockSources.add(sourceId);
+  return await syncScreenWakeLock();
+}
+
+/**
+ * Releases the screen WakeLock lease for `sourceId`; only turns off when all leases are released.
+ */
+export async function releaseScreenWakeLock(sourceId: string): Promise<void> {
+  activeWakeLockSources.delete(sourceId);
+  await syncScreenWakeLock();
+}
+
+export function isScreenWakeLockActive(): boolean {
+  if (Capacitor.isNativePlatform()) return nativeKeepOnActive;
+  return Boolean(webWakeLockSentinel && !webWakeLockSentinel.released);
+}
+
+export function subscribeWakeLockStatus(listener: (active: boolean) => void): () => void {
+  wakeLockListeners.add(listener);
+  listener(isScreenWakeLockActive());
+  return () => {
+    wakeLockListeners.delete(listener);
+  };
+}
 
 const NativeBridge = registerPlugin<ThrottleLogNativePlugin>('ThrottleLogNative', {
   web: {
@@ -51,21 +177,10 @@ const NativeBridge = registerPlugin<ThrottleLogNativePlugin>('ThrottleLogNative'
     stopKeepAlive: async () => {},
     setCrashDetectionEnabled: async () => {},
     setKeepScreenOn: async (options: { enabled: boolean }) => {
-      if (typeof navigator !== 'undefined' && 'wakeLock' in navigator) {
-        if (options.enabled) {
-          try {
-            if (!webWakeLockSentinel) {
-              webWakeLockSentinel = await (navigator as any).wakeLock.request('screen');
-            }
-          } catch {}
-        } else {
-          if (webWakeLockSentinel) {
-            try {
-              await webWakeLockSentinel.release();
-            } catch {}
-            webWakeLockSentinel = null;
-          }
-        }
+      if (options.enabled) {
+        await acquireScreenWakeLock('native-bridge');
+      } else {
+        await releaseScreenWakeLock('native-bridge');
       }
     },
     isBatteryOptimizationIgnored: async () => ({ isIgnored: true }),
@@ -192,12 +307,14 @@ export async function startNativeRadarKeepAlive(pocketMode: boolean = false, res
   if (Capacitor.isNativePlatform()) {
     try {
       await NativeBridge.startKeepAlive({ resetOdometer, crashDetectionEnabled });
-      await NativeBridge.setKeepScreenOn({ enabled: !pocketMode });
     } catch (e) {
       console.warn('Native keep-alive start warning:', e);
     }
+  }
+  if (!pocketMode) {
+    await acquireScreenWakeLock('native-radar');
   } else {
-    await NativeBridge.setKeepScreenOn({ enabled: !pocketMode });
+    await releaseScreenWakeLock('native-radar');
   }
 }
 
@@ -212,10 +329,12 @@ export async function setNativeCrashDetectionEnabled(enabled: boolean): Promise<
 }
 
 export async function setNativeScreenKeepOn(enabled: boolean) {
-  try {
-    await NativeBridge.setKeepScreenOn({ enabled });
-  } catch (e) {
-    console.warn('Set keep screen on warning:', e);
+  if (enabled) {
+    await acquireScreenWakeLock('manual-keep-on');
+  } else {
+    activeWakeLockSources.delete('manual-keep-on');
+    activeWakeLockSources.delete('native-radar');
+    await syncScreenWakeLock();
   }
 }
 
@@ -223,13 +342,11 @@ export async function stopNativeRadarKeepAlive() {
   if (Capacitor.isNativePlatform()) {
     try {
       await NativeBridge.stopKeepAlive();
-      await NativeBridge.setKeepScreenOn({ enabled: false });
     } catch (e) {
       console.warn('Native keep-alive stop warning:', e);
     }
-  } else {
-    await NativeBridge.setKeepScreenOn({ enabled: false });
   }
+  await releaseScreenWakeLock('native-radar');
 }
 
 export async function checkBatteryOptimizationStatus(): Promise<boolean> {

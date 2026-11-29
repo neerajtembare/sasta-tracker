@@ -1,20 +1,23 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { LiveGpsPoint, UnitSystem } from '../types';
-import { playChime } from '../utils/audioChimes';
+import { playChime, enableBackgroundKeepAlive, disableBackgroundKeepAlive } from '../utils/audioChimes';
 import { 
   addNativeLocationListener, 
   NativeLocationData,
   startNativeRadarKeepAlive,
   stopNativeRadarKeepAlive,
-  setNativeScreenKeepOn
+  setNativeScreenKeepOn,
+  acquireScreenWakeLock,
+  releaseScreenWakeLock,
+  subscribeWakeLockStatus,
 } from '../utils/nativeKeepAlive';
 import {
   saveRecoveryDelta,
   loadRecoverySnapshot,
   clearRecoverySnapshot,
 } from '../utils/storage';
-import { getRiderProfile } from '../utils/riderProfile';
+import { getRiderProfile, getVoiceCalloutsEnabled } from '../utils/riderProfile';
 import {
   calculate3DOrientation,
   createZeroCalibration,
@@ -25,7 +28,8 @@ import {
   projectRollRateDegPerSec,
   GyroCalibration,
 } from '../utils/gyro3d';
-import { calculateForwardBearing } from '../utils/gpxParser';
+import { calculateForwardBearing, haversineDistance } from '../utils/gpxParser';
+import { formatTimerClock } from '../utils/units';
 import { speakAlert } from '../utils/tts';
 import { crashDetector } from '../utils/crashDetection';
 
@@ -76,7 +80,7 @@ export interface GPSControls {
   pauseRecording: () => void;
   resumeRecording: () => void;
   stopAndGetPoints: () => LiveGpsPoint[];
-  markWaypoint: (label: string) => void;
+  markWaypoint: (label: string) => boolean;
   handleTareAngle: () => Promise<void>;
   handleResetTare: () => void;
   setMountMode: (mode: 'handlebar' | 'pocket') => Promise<void>;
@@ -100,21 +104,7 @@ export interface GPSControls {
   startGpsTracking: () => void;
   stopGpsTracking: () => void;
   toggleGpsTracking: (enable?: boolean) => void;
-}
-
-// ─── Haversine ───────────────────────────────────────────────
-function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number) {
-  const R = 6371000;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
+  retryGpsWatch: () => void;
 }
 
 // ─── Hook ────────────────────────────────────────────────────
@@ -183,30 +173,99 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     return enabled;
   });
 
-  const readVoiceFeedbackPref = () => {
-    try {
-      const v1 = localStorage.getItem('throttlelog_voice_feedback_v1');
-      if (v1 !== null) return v1 !== 'false';
-      const legacy = localStorage.getItem('throttlelog_voice_feedback') ?? localStorage.getItem('sasta_voice_feedback');
-      if (legacy !== null) return legacy === 'true';
-      return true;
-    } catch {
-      return true;
-    }
-  };
-
-  const [voiceFeedbackEnabled, setVoiceFeedbackEnabled] = useState(readVoiceFeedbackPref);
+  const [voiceFeedbackEnabled, setVoiceFeedbackEnabled] = useState(getVoiceCalloutsEnabled);
 
   const recordedPointsRef = useRef<LiveGpsPoint[]>([]);
   const watchIdRef = useRef<number | null>(null);
   const lastPositionRef = useRef<{ lat: number; lon: number } | null>(null);
   const lastFixCoordsRef = useRef<{ lat: number; lon: number } | null>(null);
   const lastFixTimestampRef = useRef<number | null>(null);
-  const wakeLockRef = useRef<any>(null);
   const leanAngleRef = useRef(0);
   const currentSpeedRef = useRef(0);
   const lastSpokenKmRef = useRef(0);
-  const silentAudioRef = useRef<HTMLAudioElement | null>(null);
+  const lastHeadingUiRef = useRef<{ value: number | null; ts: number }>({ value: null, ts: 0 });
+  const lastGyroUiRef = useRef({
+    leanAngle: 0,
+    pitchAngle: 0,
+    rawRoll: 0,
+    rawPitch: 0,
+    gForceLateral: 0,
+    isCalibrated: false,
+    maxLeftLean: 0,
+    maxRightLean: 0,
+    ts: 0,
+  });
+
+  const commitHeadingUi = useCallback((headingDeg: number, force: boolean = false) => {
+    const rounded = Math.round(headingDeg);
+    const prev = lastHeadingUiRef.current;
+    const now = Date.now();
+    if (rounded === prev.value) return;
+    if (!force && (now - prev.ts) < 100) return;
+    prev.value = rounded;
+    prev.ts = now;
+    setCurrentHeading(rounded);
+  }, []);
+
+  const syncGyroUi = useCallback((next: Partial<{
+    leanAngle: number;
+    pitchAngle: number;
+    rawRoll: number;
+    rawPitch: number;
+    gForceLateral: number;
+    isCalibrated: boolean;
+  }>, force: boolean = false) => {
+    const prev = lastGyroUiRef.current;
+    const now = Date.now();
+    const nextLean = next.leanAngle ?? prev.leanAngle;
+    if (nextLean < 0) {
+      const absL = Math.abs(nextLean);
+      if (absL > prev.maxLeftLean) {
+        prev.maxLeftLean = absL;
+        setMaxLeftLean(absL);
+      }
+    } else if (nextLean > 0 && nextLean > prev.maxRightLean) {
+      prev.maxRightLean = nextLean;
+      setMaxRightLean(nextLean);
+    }
+
+    if (!force && (now - prev.ts) < 66) return;
+
+    let changed = false;
+    if (next.leanAngle !== undefined && next.leanAngle !== prev.leanAngle) {
+      prev.leanAngle = next.leanAngle;
+      setLeanAngle(next.leanAngle);
+      changed = true;
+    }
+    if (next.pitchAngle !== undefined && next.pitchAngle !== prev.pitchAngle) {
+      prev.pitchAngle = next.pitchAngle;
+      setPitchAngle(next.pitchAngle);
+      changed = true;
+    }
+    if (next.rawRoll !== undefined && next.rawRoll !== prev.rawRoll) {
+      prev.rawRoll = next.rawRoll;
+      setRawRoll(next.rawRoll);
+      changed = true;
+    }
+    if (next.rawPitch !== undefined && next.rawPitch !== prev.rawPitch) {
+      prev.rawPitch = next.rawPitch;
+      setRawPitch(next.rawPitch);
+      changed = true;
+    }
+    if (next.gForceLateral !== undefined && next.gForceLateral !== prev.gForceLateral) {
+      prev.gForceLateral = next.gForceLateral;
+      setGForceLateral(next.gForceLateral);
+      changed = true;
+    }
+    if (next.isCalibrated !== undefined && next.isCalibrated !== prev.isCalibrated) {
+      prev.isCalibrated = next.isCalibrated;
+      setIsGyroCalibrated(next.isCalibrated);
+      changed = true;
+    }
+    if (changed) {
+      prev.ts = now;
+    }
+  }, []);
 
   // Wall-clock timing refs to survive phone pocket sleep and tab backgrounding
   const startTimeRef = useRef<number | null>(null);
@@ -274,20 +333,17 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
   markedWaypointsRef.current = markedWaypoints;
   mountModeRef.current = mountMode;
 
-  // Cleanup silent audio on unmount
+  // Release GPS keep-alive audio lease on unmount
   useEffect(() => {
     return () => {
-      if (silentAudioRef.current) {
-        silentAudioRef.current.pause();
-        silentAudioRef.current = null;
-      }
+      disableBackgroundKeepAlive('gps-tracking');
     };
   }, []);
 
   // Sync Voice Distance Callouts preference live from Settings modal
   useEffect(() => {
     const onPrefsUpdate = () => {
-      setVoiceFeedbackEnabled(readVoiceFeedbackPref());
+      setVoiceFeedbackEnabled(getVoiceCalloutsEnabled());
     };
     window.addEventListener('throttlelog-hud-prefs', onPrefsUpdate);
     return () => window.removeEventListener('throttlelog-hud-prefs', onPrefsUpdate);
@@ -312,7 +368,11 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
         elapsedSecondsRef.current = realElapsed;
 
         if (dtSec > 0) {
-          if (currentSpeedRef.current >= 2.5) {
+          // Only attribute long background-sleep gaps (>5s) to movingSeconds when live GPS fixes kept arriving
+          const hasRecentGpsFix =
+            lastFixTimestampRef.current !== null && (now - lastFixTimestampRef.current) <= 10000;
+          const isActivelyMoving = currentSpeedRef.current >= 2.5 && (dtSec <= 5 || hasRecentGpsFix);
+          if (isActivelyMoving) {
             movingSecondsRef.current += dtSec;
             setMovingSeconds(movingSecondsRef.current);
           } else {
@@ -360,45 +420,15 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
 
   // ── Wake-lock (only active in Handlebar Mount mode, disabled in Pocket mode) ──
   useEffect(() => {
-    let releasedListener: any = null;
-    const requestWakeLock = async () => {
-      if ('wakeLock' in navigator && isRecording && !isPaused && mountMode !== 'pocket') {
-        try {
-          if (!wakeLockRef.current || wakeLockRef.current.released) {
-            wakeLockRef.current = await (navigator as any).wakeLock.request('screen');
-            setWakeLockActive(true);
-            releasedListener = () => setWakeLockActive(false);
-            wakeLockRef.current.addEventListener('release', releasedListener);
-          }
-        } catch {
-          setWakeLockActive(false);
-        }
-      } else if (wakeLockRef.current) {
-        try {
-          await wakeLockRef.current.release();
-          wakeLockRef.current = null;
-          setWakeLockActive(false);
-        } catch {}
-      }
-    };
-
-    requestWakeLock();
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && isRecording && !isPaused && mountMode !== 'pocket') {
-        requestWakeLock();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
+    const unsubscribe = subscribeWakeLockStatus(setWakeLockActive);
+    if (isRecording && !isPaused && mountMode !== 'pocket') {
+      acquireScreenWakeLock('gps-recording').catch(() => {});
+    } else {
+      releaseScreenWakeLock('gps-recording').catch(() => {});
+    }
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (wakeLockRef.current) {
-        try {
-          if (releasedListener) wakeLockRef.current.removeEventListener('release', releasedListener);
-          wakeLockRef.current.release();
-        } catch {}
-      }
+      unsubscribe();
+      releaseScreenWakeLock('gps-recording').catch(() => {});
     };
   }, [isRecording, isPaused, mountMode]);
 
@@ -451,7 +481,7 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
           compassHeading = (360 - alpha - screenAngle + 360) % 360;
         }
         if (compassHeading !== null) {
-          setCurrentHeading(Math.round(compassHeading));
+          commitHeadingUi(compassHeading);
         }
       }
 
@@ -475,28 +505,32 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
         if (!hasRecentRotationRate && !hasActiveCornerAnchor) {
           dynamicLeanRef.current = reading.leanAngle;
           leanAngleRef.current = reading.leanAngle;
-          setLeanAngle(reading.leanAngle);
-          setGForceLateral(reading.gForceLateral);
-
-          if (reading.leanAngle < 0) {
-            setMaxLeftLean(prev => Math.max(prev, Math.abs(reading.leanAngle)));
-          } else if (reading.leanAngle > 0) {
-            setMaxRightLean(prev => Math.max(prev, reading.leanAngle));
-          }
+          syncGyroUi({
+            leanAngle: reading.leanAngle,
+            gForceLateral: reading.gForceLateral,
+            pitchAngle: reading.pitchAngle,
+            rawRoll: reading.rawRoll,
+            rawPitch: reading.rawPitch,
+            isCalibrated: reading.isCalibrated,
+          });
+        } else {
+          syncGyroUi({
+            pitchAngle: reading.pitchAngle,
+            rawRoll: reading.rawRoll,
+            rawPitch: reading.rawPitch,
+            isCalibrated: reading.isCalibrated,
+          });
         }
-
-        setPitchAngle(reading.pitchAngle);
-        setRawRoll(reading.rawRoll);
-        setRawPitch(reading.rawPitch);
-        setIsGyroCalibrated(reading.isCalibrated);
       } else {
         leanAngleRef.current = 0;
         dynamicLeanRef.current = 0;
-        setLeanAngle(0);
-        setPitchAngle(0);
-        setGForceLateral(0);
-        setRawRoll(Math.round(gamma));
-        setRawPitch(Math.round(beta));
+        syncGyroUi({
+          leanAngle: 0,
+          pitchAngle: 0,
+          gForceLateral: 0,
+          rawRoll: Math.round(gamma),
+          rawPitch: Math.round(beta),
+        });
       }
     };
 
@@ -532,13 +566,10 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
 
       dynamicLeanRef.current = Math.max(-65, Math.min(65, next));
       leanAngleRef.current = clamped;
-      setLeanAngle(clamped);
-      setGForceLateral(parseFloat(Math.tan((Math.abs(clamped) * Math.PI) / 180).toFixed(2)));
-      if (clamped < 0) {
-        setMaxLeftLean(prev => Math.max(prev, Math.abs(clamped)));
-      } else if (clamped > 0) {
-        setMaxRightLean(prev => Math.max(prev, clamped));
-      }
+      syncGyroUi({
+        leanAngle: clamped,
+        gForceLateral: parseFloat(Math.tan((Math.abs(clamped) * Math.PI) / 180).toFixed(2)),
+      });
     };
 
     if (typeof window !== 'undefined') {
@@ -560,7 +591,7 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
         win.removeEventListener('devicemotion', handleMotion);
       }
     };
-  }, [enabled, mountMode, mountOrientation, getScreenAngle]);
+  }, [enabled, mountMode, mountOrientation, getScreenAngle, commitHeadingUi, syncGyroUi]);
 
   // ── Cleanup GPS watcher ──
   useEffect(() => {
@@ -628,7 +659,7 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     if (rawSpeedKmh < 0 && lastFixCoordsRef.current && lastFixTimestampRef.current !== null) {
       const dtFixSec = (fixTimestamp - lastFixTimestampRef.current) / 1000;
       if (dtFixSec >= 0.4 && dtFixSec <= 15) {
-        const distFixM = haversineMeters(
+        const distFixM = haversineDistance(
           lastFixCoordsRef.current.lat,
           lastFixCoordsRef.current.lon,
           latitude,
@@ -667,14 +698,14 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     // Tier 2: Calculated forward bearing from consecutive GPS points (if moving >= 2.0 km/h)
     // Works ALWAYS, whether recording or riding freely on live map!
     if (effectiveHeading === null && lastFixCoordsRef.current && kmh >= 2.0) {
-      const dMeters = haversineMeters(lastFixCoordsRef.current.lat, lastFixCoordsRef.current.lon, latitude, longitude);
+      const dMeters = haversineDistance(lastFixCoordsRef.current.lat, lastFixCoordsRef.current.lon, latitude, longitude);
       if (dMeters >= 2.0) {
         effectiveHeading = calculateForwardBearing(lastFixCoordsRef.current.lat, lastFixCoordsRef.current.lon, latitude, longitude);
       }
     }
 
     // Always keep lastFixCoordsRef updated on every fix with movement >= 2m (and track timestamp for fallback speed)
-    if (!lastFixCoordsRef.current || haversineMeters(lastFixCoordsRef.current.lat, lastFixCoordsRef.current.lon, latitude, longitude) >= 2.0) {
+    if (!lastFixCoordsRef.current || haversineDistance(lastFixCoordsRef.current.lat, lastFixCoordsRef.current.lon, latitude, longitude) >= 2.0) {
       lastFixCoordsRef.current = { lat: latitude, lon: longitude };
       lastFixTimestampRef.current = fixTimestamp;
     } else if (lastFixTimestampRef.current === null) {
@@ -691,7 +722,7 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     }
 
     if (effectiveHeading !== null) {
-      setCurrentHeading(effectiveHeading);
+      commitHeadingUi(effectiveHeading, true);
       if (kmh >= 2.5) {
         if (lastGpsHeadingRef.current !== null && kmh >= 12 && mountModeRef.current === 'handlebar') {
           let dHeading = effectiveHeading - lastGpsHeadingRef.current;
@@ -706,7 +737,7 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
             const fused = blendGpsCentrifugalLean(leanAngleRef.current, kmh, dHeading, dtSec);
             dynamicLeanRef.current = fused;
             leanAngleRef.current = fused;
-            setLeanAngle(fused);
+            syncGyroUi({ leanAngle: fused }, true);
           }
         }
         lastGpsHeadingRef.current = effectiveHeading;
@@ -721,7 +752,7 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
       setMaxRecordedSpeed(prev => Math.max(prev, kmh));
 
       if (lastPositionRef.current) {
-        const dMeters = haversineMeters(
+        const dMeters = haversineDistance(
           lastPositionRef.current.lat,
           lastPositionRef.current.lon,
           latitude,
@@ -787,7 +818,7 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
         }
       }
     }
-  }, [getScreenAngle]);
+  }, [getScreenAngle, commitHeadingUi, syncGyroUi]);
 
   // ── Native Android Hardware Location Listener (Foreground Service Bridge) ──
   useEffect(() => {
@@ -889,28 +920,12 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     };
   }, [enabled, isTrackingActive, startGpsWatch]);
 
-  // 1-second inaudible audio loop that tricks mobile browsers (iOS WebKit & Android Chrome)
-  // into keeping background geolocation & JS timers active when phone screen locks in a pocket.
-  // Skipped entirely on native APK where ThrottleLogKeepAliveService runs natively.
-  const SILENT_AUDIO_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
-
   const playSilentAudio = useCallback(() => {
-    if (typeof Audio === 'undefined' || Capacitor.isNativePlatform()) return;
-    try {
-      if (!silentAudioRef.current) {
-        const audio = new Audio(SILENT_AUDIO_URI);
-        audio.loop = true;
-        audio.volume = 0.01;
-        silentAudioRef.current = audio;
-      }
-      silentAudioRef.current.play().catch(() => {});
-    } catch {}
+    enableBackgroundKeepAlive('gps-tracking');
   }, []);
 
   const pauseSilentAudio = useCallback(() => {
-    try {
-      silentAudioRef.current?.pause();
-    } catch {}
+    disableBackgroundKeepAlive('gps-tracking');
   }, []);
 
   const stopGpsTracking = useCallback(() => {
@@ -948,6 +963,24 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     }
   }, [isTrackingActive, startGpsTracking, stopGpsTracking]);
 
+  // Lightweight GPS watch restart without wiping coords, localStorage tracking pref, or foreground service
+  const retryGpsWatch = useCallback(() => {
+    setGpsError(null);
+    if (!isTrackingActive) {
+      startGpsTracking();
+      return;
+    }
+    if (!Capacitor.isNativePlatform() && typeof navigator !== 'undefined' && navigator.geolocation) {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+      startGpsWatch();
+    } else if (Capacitor.isNativePlatform()) {
+      startNativeRadarKeepAlive(mountModeRef.current === 'pocket').catch(() => {});
+    }
+  }, [isTrackingActive, startGpsTracking, startGpsWatch]);
+
   // ── Public controls ──
   const startNewRecording = useCallback(() => {
     recoveryEpochRef.current += 1;
@@ -970,6 +1003,8 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     totalDistanceMetersRef.current = 0;
     lastPositionRef.current = null;
     lastSpokenKmRef.current = 0;
+    lastGyroUiRef.current.maxLeftLean = 0;
+    lastGyroUiRef.current.maxRightLean = 0;
     setMaxLeftLean(0);
     setMaxRightLean(0);
     setIsRecording(true);
@@ -1027,12 +1062,12 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     return pts;
   }, [pauseSilentAudio]);
 
-  const markWaypointFn = useCallback((label: string) => {
+  const markWaypointFn = useCallback((label: string): boolean => {
     const pos = lastPositionRef.current || currentCoords;
-    if (!pos) return;
+    if (!pos) return false;
     playChime('waypoint');
     const wp = {
-      name: `${label} @ ${formatSec(elapsedSecondsRef.current)}`,
+      name: `${label} @ ${formatTimerClock(elapsedSecondsRef.current)}`,
       lat: pos.lat,
       lon: pos.lon,
       ele: currentAltitude,
@@ -1041,6 +1076,7 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     markedWaypointsRef.current = next;
     setMarkedWaypoints(next);
     flushRecoveryDelta(next);
+    return true;
   }, [currentAltitude, currentCoords, flushRecoveryDelta]);
 
   const handleTareAngle = useCallback(async () => {
@@ -1052,17 +1088,20 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     const screenAngle = getScreenAngle();
     const cal = createZeroCalibration(beta, gamma, alpha, screenAngle);
     calibrationRef.current = cal;
-    setIsGyroCalibrated(true);
     setTareOffset(0);
     leanAngleRef.current = 0;
-    setLeanAngle(0);
-    setPitchAngle(0);
-    setGForceLateral(0);
-  }, [requestDeviceOrientationPermission, getScreenAngle]);
+    syncGyroUi({
+      leanAngle: 0,
+      pitchAngle: 0,
+      gForceLateral: 0,
+      isCalibrated: true,
+    }, true);
+  }, [requestDeviceOrientationPermission, getScreenAngle, syncGyroUi]);
 
   const handleResetTare = useCallback(() => {
     clearSavedCalibration();
     calibrationRef.current = null;
+    lastGyroUiRef.current.isCalibrated = false;
     setIsGyroCalibrated(false);
     setTareOffset(0);
   }, []);
@@ -1194,16 +1233,8 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     startGpsTracking,
     stopGpsTracking,
     toggleGpsTracking,
+    retryGpsWatch,
   };
 
   return [state, controls];
-}
-
-// ── Helpers ──
-function formatSec(totalSeconds: number) {
-  const m = Math.floor(totalSeconds / 60);
-  const s = totalSeconds % 60;
-  const h = Math.floor(m / 60);
-  if (h > 0) return `${h}:${(m % 60).toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }

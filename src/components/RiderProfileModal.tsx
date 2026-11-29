@@ -42,6 +42,12 @@ import {
   MountOrientationPref,
   DefaultMapLayer,
   DefaultMapOrientation,
+  BackgroundTrackingMode,
+  getVoiceCalloutsEnabled,
+  setVoiceCalloutsEnabledPref,
+  getStopIntentEnabled,
+  setStopIntentEnabledPref,
+  setBackgroundTrackingMode,
 } from '../utils/riderProfile';
 import { crashDetector } from '../utils/crashDetection';
 import { checkBatteryOptimizationStatus, requestBatteryOptimizationExemption } from '../utils/nativeKeepAlive';
@@ -54,7 +60,6 @@ import {
   LatLngBounds,
 } from '../utils/mapCache';
 import { CURRENT_APP_VERSION } from '../utils/appUpdater';
-import { BackgroundTrackingMode } from './PermissionsModal';
 
 type SettingsSubMenu = 'root' | 'rider' | 'display' | 'safety' | 'storage' | 'about';
 
@@ -80,7 +85,6 @@ interface RiderProfileModalProps {
   theme?: AppTheme;
   onToggleTheme?: () => void;
   onStartupScreenChanged?: (screen: StartupScreen) => void;
-  onOpenGarage?: () => void;
   onOpenCloudSync?: () => void;
   onOpenPermissions?: () => void;
   onOpenDownloadApp?: () => void;
@@ -128,7 +132,6 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
   theme = 'dark',
   onToggleTheme,
   onStartupScreenChanged,
-  onOpenGarage,
   onOpenCloudSync,
   onOpenPermissions,
   onOpenDownloadApp,
@@ -166,12 +169,8 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
 
   // Safety, Crew & Audio Callouts State
   const [crashEnabled, setCrashEnabled] = useState<boolean>(() => crashDetector.isEnabled());
-  const [voiceCalloutsEnabled, setVoiceCalloutsEnabled] = useState<boolean>(() => {
-    try { return localStorage.getItem('throttlelog_voice_feedback_v1') !== 'false'; } catch { return true; }
-  });
-  const [stopIntentEnabled, setStopIntentEnabled] = useState<boolean>(() => {
-    try { return localStorage.getItem('throttlelog_stop_intent_v1') !== 'false'; } catch { return true; }
-  });
+  const [voiceCalloutsEnabled, setVoiceCalloutsEnabled] = useState<boolean>(getVoiceCalloutsEnabled);
+  const [stopIntentEnabled, setStopIntentEnabled] = useState<boolean>(getStopIntentEnabled);
   const [roomInput, setRoomInput] = useState<string>(roomCode);
   const [isBatteryIgnored, setIsBatteryIgnored] = useState<boolean>(true);
 
@@ -204,10 +203,8 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
       setSunlightHud(readMigratedStorageKey('throttlelog_sunlight_mode', 'sasta_sunlight_mode') === 'true');
       setShowGyroHud(readMigratedStorageKey('throttlelog_show_gyro', 'sasta_show_gyro') === 'true');
       setCleanHudDefault(readMigratedStorageKey('throttlelog_clean_hud', 'sasta_clean_hud') === 'true');
-      try {
-        setVoiceCalloutsEnabled(localStorage.getItem('throttlelog_voice_feedback_v1') !== 'false');
-        setStopIntentEnabled(localStorage.getItem('throttlelog_stop_intent_v1') !== 'false');
-      } catch {}
+      setVoiceCalloutsEnabled(getVoiceCalloutsEnabled());
+      setStopIntentEnabled(getStopIntentEnabled());
       setCrashEnabled(crashDetector.isEnabled());
       checkBatteryOptimizationStatus().then(setIsBatteryIgnored);
       getOfflineTileCount().then(setCachedTileCount);
@@ -278,7 +275,7 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
     triggerHaptic(20);
     setDefaultMapLayer(layer);
     saveRiderProfile({ defaultMapLayer: layer });
-    writeMigratedStorageKey('throttlelog_map_layer', 'sasta_map_layer', layer);
+    writeMigratedStorageKey({ key: 'throttlelog_map_layer', value: layer, legacyKey: 'sasta_map_layer' });
     emitHudPrefUpdate();
   };
 
@@ -286,7 +283,7 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
     triggerHaptic(20);
     setDefaultMapOrientation(orient);
     saveRiderProfile({ defaultMapOrientation: orient });
-    writeMigratedStorageKey('throttlelog_map_orientation', 'sasta_map_orientation', orient);
+    writeMigratedStorageKey({ key: 'throttlelog_map_orientation', value: orient, legacyKey: 'sasta_map_orientation' });
     emitHudPrefUpdate();
   };
 
@@ -294,7 +291,7 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
     triggerHaptic(20);
     const next = !sunlightHud;
     setSunlightHud(next);
-    writeMigratedStorageKey('throttlelog_sunlight_mode', 'sasta_sunlight_mode', String(next));
+    writeMigratedStorageKey({ key: 'throttlelog_sunlight_mode', value: String(next), legacyKey: 'sasta_sunlight_mode' });
     emitHudPrefUpdate();
   };
 
@@ -302,7 +299,7 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
     triggerHaptic(20);
     const next = !showGyroHud;
     setShowGyroHud(next);
-    writeMigratedStorageKey('throttlelog_show_gyro', 'sasta_show_gyro', String(next));
+    writeMigratedStorageKey({ key: 'throttlelog_show_gyro', value: String(next), legacyKey: 'sasta_show_gyro' });
     emitHudPrefUpdate();
   };
 
@@ -310,7 +307,7 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
     triggerHaptic(20);
     const next = !cleanHudDefault;
     setCleanHudDefault(next);
-    writeMigratedStorageKey('throttlelog_clean_hud', 'sasta_clean_hud', String(next));
+    writeMigratedStorageKey({ key: 'throttlelog_clean_hud', value: String(next), legacyKey: 'sasta_clean_hud' });
     emitHudPrefUpdate();
   };
 
@@ -325,9 +322,7 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
     triggerHaptic(20);
     const next = !voiceCalloutsEnabled;
     setVoiceCalloutsEnabled(next);
-    try {
-      localStorage.setItem('throttlelog_voice_feedback_v1', String(next));
-    } catch {}
+    setVoiceCalloutsEnabledPref(next);
     emitHudPrefUpdate();
   };
 
@@ -335,9 +330,7 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
     triggerHaptic(20);
     const next = !stopIntentEnabled;
     setStopIntentEnabled(next);
-    try {
-      localStorage.setItem('throttlelog_stop_intent_v1', String(next));
-    } catch {}
+    setStopIntentEnabledPref(next);
     emitHudPrefUpdate();
   };
 
@@ -433,7 +426,7 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
     rider: 'Rider & Motorcycle',
     display: 'Display & Riding HUD',
     safety: 'Privacy, Safety & Crew',
-    storage: 'Maps, Garage & Backup',
+    storage: 'Offline Maps & Cloud Sync',
     about: 'App Info & Help',
   };
 
@@ -580,9 +573,9 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
                     <FolderArchive className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className={`font-bold text-xs ${isLight ? 'text-slate-900' : 'text-white'}`}>Maps, Garage &amp; Backup</div>
+                    <div className={`font-bold text-xs ${isLight ? 'text-slate-900' : 'text-white'}`}>Offline Maps &amp; Cloud Sync</div>
                     <div className={`text-[10px] truncate telemetry-num ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                      Offline tiles ({cachedTileCount}) • Garage export • Cloud sync
+                      Offline tiles ({cachedTileCount}) • Cross-device Gist sync
                     </div>
                   </div>
                 </div>
@@ -1202,7 +1195,7 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
                       type="button"
                       onClick={() => {
                         triggerHaptic(20);
-                        try { localStorage.setItem('throttlelog_background_mode', 'keep_running'); } catch {}
+                        setBackgroundTrackingMode('keep_running');
                         onSetBackgroundMode('keep_running');
                       }}
                       className={`py-1.5 px-2 rounded-lg border font-bold cursor-pointer ${
@@ -1217,7 +1210,7 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
                       type="button"
                       onClick={() => {
                         triggerHaptic(20);
-                        try { localStorage.setItem('throttlelog_background_mode', 'stop_on_exit'); } catch {}
+                        setBackgroundTrackingMode('stop_on_exit');
                         onSetBackgroundMode('stop_on_exit');
                       }}
                       className={`py-1.5 px-2 rounded-lg border font-bold cursor-pointer ${
@@ -1345,27 +1338,6 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
                   </button>
                 )}
               </div>
-
-              {onOpenGarage && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic(20);
-                    onClose();
-                    onOpenGarage();
-                  }}
-                  className={rowBtnClass}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <FolderArchive className={`w-4 h-4 ${isLight ? 'text-sky-700' : 'text-sky-400'}`} />
-                    <div>
-                      <div className={`font-bold text-xs ${isLight ? 'text-slate-900' : 'text-white'}`}>Saved Rides &amp; Garage Backup</div>
-                      <div className={`text-[10px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>Export/Import JSON backups, PIN lock &amp; GPX files</div>
-                    </div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-slate-400" />
-                </button>
-              )}
 
               {onOpenCloudSync && (
                 <button

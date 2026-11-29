@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { AppTheme, UnitSystem } from '../types';
 import {
   Upload,
@@ -22,15 +22,15 @@ interface LandingViewProps {
   onSelectRide: (gpxText: string, name: string) => void;
   onStartRecording: (mountMode?: 'handlebar' | 'pocket') => void;
   onOpenCrew?: () => void;
-  onOpenProfile?: () => void;
   onOpenGoogleMaps?: () => void;
+  onTriggerUpload?: () => void;
   theme: AppTheme;
   unitSystem?: UnitSystem;
   activeRideName?: string | null;
   activeRideDistanceKm?: number | null;
   onResumeRide?: () => void;
   onClearRide?: () => void;
-  onOpenGarage?: () => void;
+  onOpenAllRides?: () => void;
   riderName?: string;
   bikeModel?: string;
   myColor?: string;
@@ -42,23 +42,21 @@ export const LandingView: React.FC<LandingViewProps> = ({
   onSelectRide,
   onStartRecording,
   onOpenCrew,
-  onOpenProfile: _onOpenProfile,
   onOpenGoogleMaps,
+  onTriggerUpload,
   theme,
   unitSystem = 'metric',
   activeRideName,
   activeRideDistanceKm,
   onResumeRide,
   onClearRide,
-  onOpenGarage,
+  onOpenAllRides,
   riderName,
   bikeModel,
   myColor,
   isOnRadar = false,
 }) => {
   const isLight = theme === 'light';
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [recentRides, setRecentRides] = useState<SavedRide[]>([]);
   const [profile, setProfile] = useState<RiderProfileData>(() => getRiderProfile());
   const [stats, setStats] = useState<BikeLifetimeStats>(() => getBikeLifetimeStats());
@@ -81,32 +79,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
       window.removeEventListener('throttlelog-garage-updated', refreshData);
     };
   }, [riderName, bikeModel, myColor]);
-
-  const handleFile = (file: File) => {
-    setErrorMsg(null);
-    if (!file) return;
-
-    if (!file.name.toLowerCase().endsWith('.gpx') && !file.type.includes('xml')) {
-      setErrorMsg('Please select a valid .gpx or XML file.');
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = e => {
-      const content = e.target?.result;
-      if (typeof content === 'string') {
-        try {
-          onFileLoaded(content, file.name.replace(/\.[^/.]+$/, ''));
-        } catch (err: any) {
-          setErrorMsg(err.message || 'Error parsing GPX file');
-        }
-      }
-    };
-    reader.onerror = () => {
-      setErrorMsg('Failed to read file from storage.');
-    };
-    reader.readAsText(file);
-  };
 
   const handleQuickStart = (mode: 'handlebar' | 'pocket') => {
     triggerHaptic(40);
@@ -133,18 +105,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
 
   return (
     <div className="w-full max-w-4xl mx-auto space-y-4 sm:space-y-5 px-1 font-sans">
-      <input
-        type="file"
-        ref={fileInputRef}
-        accept=".gpx,application/gpx+xml,text/xml"
-        className="hidden"
-        onChange={e => {
-          if (e.target.files && e.target.files[0]) {
-            handleFile(e.target.files[0]);
-          }
-        }}
-      />
-
       {/* Active Ride / Target Route in Memory Strip */}
       {activeRideName && onResumeRide && (
         <div className={`p-3 rounded-2xl border flex items-center justify-between gap-2.5 shadow-sm text-xs ${
@@ -429,20 +389,22 @@ export const LandingView: React.FC<LandingViewProps> = ({
               <span>Recent Rides</span>
             </span>
             <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className={`text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
-                  isLight ? 'text-sky-700 hover:underline' : 'text-sky-400 hover:underline'
-                }`}
-              >
-                <Upload className="w-3 h-3" />
-                <span>Import GPX</span>
-              </button>
-              {onOpenGarage && (
+              {onTriggerUpload && (
                 <button
                   type="button"
-                  onClick={onOpenGarage}
+                  onClick={onTriggerUpload}
+                  className={`text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                    isLight ? 'text-sky-700 hover:underline' : 'text-sky-400 hover:underline'
+                  }`}
+                >
+                  <Upload className="w-3 h-3" />
+                  <span>Import GPX</span>
+                </button>
+              )}
+              {onOpenAllRides && (
+                <button
+                  type="button"
+                  onClick={onOpenAllRides}
                   className={`text-[11px] hover:underline font-bold cursor-pointer ${
                     isLight ? 'text-cyan-700' : 'text-cyan-400'
                   }`}
@@ -499,16 +461,18 @@ export const LandingView: React.FC<LandingViewProps> = ({
             <span className="leading-snug">No saved rides yet. Try the Demo Ride or import a .gpx file.</span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className={`px-3 py-1.5 rounded-xl border font-bold text-xs flex items-center gap-1 cursor-pointer ${
-                isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800' : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
-              }`}
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Import GPX</span>
-            </button>
+            {onTriggerUpload && (
+              <button
+                type="button"
+                onClick={onTriggerUpload}
+                className={`px-3 py-1.5 rounded-xl border font-bold text-xs flex items-center gap-1 cursor-pointer ${
+                  isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800' : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import GPX</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={async () => {
@@ -523,15 +487,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
               Demo Ride →
             </button>
           </div>
-        </div>
-      )}
-
-      {errorMsg && (
-        <div className="p-3 bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs rounded-xl flex items-center justify-between">
-          <span>{errorMsg}</span>
-          <button type="button" onClick={() => setErrorMsg(null)} className="underline font-bold cursor-pointer">
-            Dismiss
-          </button>
         </div>
       )}
     </div>

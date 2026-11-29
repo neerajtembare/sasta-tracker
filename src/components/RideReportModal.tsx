@@ -1,6 +1,6 @@
 import React from 'react';
 import { RideAnalysis, AppTheme } from '../types';
-import { formatDurationSummary, formatSafeTime, formatSafeDateTime } from '../utils/units';
+import { formatDurationSummary, formatSafeTime, formatSafeDateTime, formatSafeDate } from '../utils/units';
 import { downloadFile } from '../utils/gpxExporter';
 import { getRiderProfile } from '../utils/riderProfile';
 import {
@@ -55,14 +55,17 @@ export const RideReportModal: React.FC<RideReportModalProps> = ({
 
   const lateralG = (Math.tan(((analysis.maxEstimatedLean || 0) * Math.PI) / 180)).toFixed(2);
 
-  const startDateStr = analysis.startTime
-    ? new Date(analysis.startTime).toLocaleDateString('en-US', {
-        weekday: 'long',
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      })
-    : 'Unknown Date';
+  const startDateStr = formatSafeDate(
+    analysis.startTime,
+    'en-US',
+    {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    },
+    'Unknown Date'
+  );
 
   const startTimeStr = formatSafeTime(analysis.startTime);
   const endTimeStr = formatSafeTime(analysis.endTime);

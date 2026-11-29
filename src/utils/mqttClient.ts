@@ -273,6 +273,33 @@ export class SimpleMqttClient {
     return encodeMqttRemainingLength(length);
   }
 
+  private handleSocketFailure(socket: WebSocket, statusMessage: string): void {
+    if (this.ws !== socket) return;
+    this.ws = null;
+    this.rxBuffer = new Uint8Array(0);
+    this.stopPing();
+    clearTimeout(this.connackTimeout);
+    try {
+      socket.close();
+    } catch {}
+    if (this.isDestroyed) return;
+
+    this.onStatusChange('disconnected', statusMessage);
+    this.consecutiveFailures++;
+    this.reconnectAttempts++;
+    // Failover to backup broker only after 3 consecutive failures on current broker,
+    // and periodically retry primary (index 0) so squad mates avoid un-bridged split-brain.
+    if (this.consecutiveFailures >= 3) {
+      this.consecutiveFailures = 0;
+      this.currentBrokerIndex = (this.currentBrokerIndex + 1) % this.brokerUrls.length;
+    }
+    const delay = Math.min(1000 * Math.pow(1.5, this.reconnectAttempts), 12000);
+    clearTimeout(this.reconnectTimeout);
+    this.reconnectTimeout = setTimeout(() => {
+      this.connect();
+    }, delay);
+  }
+
   public connect(): void {
     if (this.isDestroyed) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
@@ -289,6 +316,15 @@ export class SimpleMqttClient {
       this.rxBuffer = new Uint8Array(0);
       this.pendingSubacks.clear();
 
+      // Guard against WebSocket.CONNECTING stalls where onopen never fires
+      clearTimeout(this.connackTimeout);
+      this.connackTimeout = setTimeout(() => {
+        if (!this.isDestroyed && this.ws === socket) {
+          console.warn('MQTT socket open timeout (8s) - forcing reconnect');
+          this.handleSocketFailure(socket, 'Radar relay connect timeout - retrying...');
+        }
+      }, 8000);
+
       socket.onopen = () => {
         if (this.isDestroyed || this.ws !== socket) {
           try { socket.close(); } catch {}
@@ -299,7 +335,7 @@ export class SimpleMqttClient {
         this.connackTimeout = setTimeout(() => {
           if (!this.isDestroyed && this.ws === socket) {
             console.warn('MQTT CONNACK handshake timeout (6s) - forcing socket close');
-            try { socket.close(); } catch {}
+            this.handleSocketFailure(socket, 'Radar relay handshake timeout - retrying...');
           }
         }, 6000);
         const packet = encodeMqttConnectPacket(this.clientId, this.keepAlive, this.will);
@@ -384,27 +420,7 @@ export class SimpleMqttClient {
       };
 
       socket.onclose = () => {
-        if (this.ws !== socket) return;
-        this.ws = null;
-        this.rxBuffer = new Uint8Array(0);
-        this.stopPing();
-        clearTimeout(this.connackTimeout);
-        if (this.isDestroyed) return;
-
-        this.onStatusChange('disconnected', 'Radar relay reconnecting...');
-        this.consecutiveFailures++;
-        this.reconnectAttempts++;
-        // Failover to backup broker only after 3 consecutive failures on current broker,
-        // and periodically retry primary (index 0) so squad mates avoid un-bridged split-brain.
-        if (this.consecutiveFailures >= 3) {
-          this.consecutiveFailures = 0;
-          this.currentBrokerIndex = (this.currentBrokerIndex + 1) % this.brokerUrls.length;
-        }
-        const delay = Math.min(1000 * Math.pow(1.5, this.reconnectAttempts), 12000);
-        clearTimeout(this.reconnectTimeout);
-        this.reconnectTimeout = setTimeout(() => {
-          this.connect();
-        }, delay);
+        this.handleSocketFailure(socket, 'Radar relay reconnecting...');
       };
     } catch {
       this.onStatusChange('error', 'Unable to initialize radar socket');
@@ -491,21 +507,9 @@ export class SimpleMqttClient {
       const now = Date.now();
 
       // Check if previous ping timed out (zombie socket in mountain dead zone)
-      if (this.isAwaitingPong && (now - this.lastPingSent) >= 8000) {
+      if (this.isAwaitingPong && (now - this.lastPingSent) >= 8000 && this.ws) {
         console.warn('MQTT ping watchdog timeout (8s) - reconnecting');
-        this.stopPing();
-        this.consecutiveFailures++;
-        if (this.consecutiveFailures >= 3) {
-          this.consecutiveFailures = 0;
-          this.currentBrokerIndex = (this.currentBrokerIndex + 1) % this.brokerUrls.length;
-        }
-        const staleWs = this.ws;
-        this.ws = null;
-        this.rxBuffer = new Uint8Array(0);
-        if (staleWs) {
-          try { staleWs.close(); } catch {}
-        }
-        this.connect();
+        this.handleSocketFailure(this.ws, 'Radar relay heartbeat timeout - reconnecting...');
         return;
       }
 

@@ -54,8 +54,8 @@ export const FirstLaunchNameModal: React.FC<FirstLaunchNameModalProps> = ({
     triggerHaptic(30);
     const cleanName = nameInput.trim() || 'Rider';
     const cleanBike = bikeInput.trim() || 'Motorcycle';
-    writeMigratedStorageKey('throttlelog_rider_name', cleanName, 'sasta_rider_name');
-    writeMigratedStorageKey('throttlelog_name_onboarded', 'true', 'sasta_name_onboarded');
+    writeMigratedStorageKey({ key: 'throttlelog_rider_name', value: cleanName, legacyKey: 'sasta_rider_name' });
+    writeMigratedStorageKey({ key: 'throttlelog_name_onboarded', value: 'true', legacyKey: 'sasta_name_onboarded' });
     onSaveProfile(cleanName, cleanBike, selectedColor);
     setIsOpen(false);
     onDismissed?.();
@@ -63,7 +63,7 @@ export const FirstLaunchNameModal: React.FC<FirstLaunchNameModalProps> = ({
 
   const handleSkip = () => {
     triggerHaptic(20);
-    writeMigratedStorageKey('throttlelog_name_onboarded', 'true', 'sasta_name_onboarded');
+    writeMigratedStorageKey({ key: 'throttlelog_name_onboarded', value: 'true', legacyKey: 'sasta_name_onboarded' });
     const randomTag = `Rider-${Math.floor(100 + Math.random() * 900)}`;
     onSaveProfile(randomTag, bikeInput.trim() || 'Motorcycle', selectedColor);
     setIsOpen(false);

@@ -420,7 +420,7 @@ export function importGarageBackup(importedRides: any[]): SavedRide[] {
     const rideCreated = r.createdAt && !isNaN(Number(r.createdAt))
       ? Number(r.createdAt)
       : (r.date ? Date.parse(r.date) || Date.now() : Date.now());
-    currentMap.set(safeId, {
+    const normalizedRide: SavedRide = {
       id: safeId,
       name: String(r.name),
       date: r.date ? String(r.date) : new Date().toLocaleDateString(),
@@ -434,7 +434,11 @@ export function importGarageBackup(importedRides: any[]): SavedRide[] {
       elevGainM: r.elevGainM !== undefined ? Number(r.elevGainM) : undefined,
       rideType: r.rideType === 'crew' || r.rideType === 'solo' ? r.rideType : undefined,
       mountMode: r.mountMode === 'handlebar' || r.mountMode === 'pocket' ? r.mountMode : undefined,
-    });
+    };
+    currentMap.set(safeId, normalizedRide);
+    // Record dirty upsert so concurrent initIndexedDB completion cannot drop imported rides
+    dirtyDeletes.delete(safeId);
+    dirtyUpserts.set(safeId, normalizedRide);
     countAdded++;
   }
 

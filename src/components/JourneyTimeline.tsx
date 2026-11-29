@@ -1,6 +1,6 @@
 import React from 'react';
 import { RideAnalysis, PitStop, AppTheme } from '../types';
-import { formatDurationSummary } from '../utils/units';
+import { formatCompactDuration, formatSafeTime } from '../utils/units';
 import { 
   Coffee, 
   Fuel, 
@@ -35,12 +35,6 @@ export const JourneyTimeline: React.FC<JourneyTimelineProps> = ({
 }) => {
   const isLight = theme === 'light';
 
-  const formatSec = (sec: number) => {
-    if (!sec || isNaN(sec)) return '—';
-    if (sec < 60) return `${Math.round(sec)}s`;
-    return formatDurationSummary(sec);
-  };
-
   const getPitIcon = (cat: PitStop['category']) => {
     switch (cat) {
       case 'chai':
@@ -64,13 +58,9 @@ export const JourneyTimeline: React.FC<JourneyTimelineProps> = ({
   const itemBg = isLight ? 'bg-slate-50 border-slate-200 hover:bg-sky-50/50' : 'bg-[#131b24] border-[#1e2a38] hover:bg-[#1a2533]';
   const subText = isLight ? 'text-slate-600' : 'text-[#8f9ca8]';
 
-  const startTimeStr = analysis.startTime
-    ? new Date(analysis.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : '06:00 AM';
+  const startTimeStr = formatSafeTime(analysis.startTime, { hour: '2-digit', minute: '2-digit' }, '06:00 AM');
 
-  const endTimeStr = analysis.endTime
-    ? new Date(analysis.endTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : '01:00 PM';
+  const endTimeStr = formatSafeTime(analysis.endTime, { hour: '2-digit', minute: '2-digit' }, '01:00 PM');
 
   const sortedStops = [...(analysis.pitStops || [])].sort((a, b) => a.distanceKm - b.distanceKm);
 
@@ -114,7 +104,7 @@ export const JourneyTimeline: React.FC<JourneyTimelineProps> = ({
         </div>
         <div>
           <div className={`text-[10px] font-sans uppercase ${subText}`}>BREAK TIME</div>
-          <div className={`font-bold text-sm mt-0.5 ${isLight ? 'text-amber-700' : 'text-amber-400'}`}>{formatSec(analysis.stoppedTimeSeconds)}</div>
+          <div className={`font-bold text-sm mt-0.5 ${isLight ? 'text-amber-700' : 'text-amber-400'}`}>{formatCompactDuration(analysis.stoppedTimeSeconds)}</div>
         </div>
         <div>
           <div className={`text-[10px] font-sans uppercase ${subText}`}>TOTAL HALTS</div>
@@ -175,7 +165,7 @@ export const JourneyTimeline: React.FC<JourneyTimelineProps> = ({
                     <span className={`px-1.5 py-0.5 text-[9px] font-mono font-bold border rounded uppercase telemetry-num ${
                       isLight ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
                     }`}>
-                      {formatSec(pit.durationSeconds)} HALT
+                      {formatCompactDuration(pit.durationSeconds)} HALT
                     </span>
                   </div>
 

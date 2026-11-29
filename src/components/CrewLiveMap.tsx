@@ -1,72 +1,35 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import L from 'leaflet';
 import { GroupMemberInfo, SosAlert, CrewNotification } from '../hooks/useGroupRide';
-import { CALLOUT_PRESETS, CalloutPreset } from '../utils/callouts';
+import { CalloutPreset } from '../utils/callouts';
 import { AppTheme, RideAnalysis } from '../types';
-import { openGoogleMapsNavigation } from '../utils/navigation';
-import { readMigratedStorageKey, writeMigratedStorageKey } from '../utils/units';
-import { getRiderProfile } from '../utils/riderProfile';
+import { haversineDistance, calculateForwardBearing } from '../utils/gpxParser';
+import { applyBaseMapTileLayer } from '../utils/mapTiles';
 import {
-  Crosshair,
-  Share2,
-  AlertTriangle,
-  Navigation,
-  Coffee,
-  Compass,
-  Layers,
-  Crown,
-  Fuel,
-  ShieldCheck,
-  Battery,
-  X,
-} from 'lucide-react';
+  readMigratedStorageKey,
+  writeMigratedStorageKey,
+  escapeHtml,
+  sanitizeHexColor,
+  sanitizeCssIdentifier,
+} from '../utils/units';
+import { getRiderProfile, getStopIntentEnabled } from '../utils/riderProfile';
 import { triggerHaptic, playWarningChime } from '../utils/audioChimes';
 import { speakAlert } from '../utils/tts';
+import {
+  MapLayerType,
+  createNavPopupElement,
+  getDirectionArrow,
+  formatCrewMeters,
+  formatCrewSpeed,
+} from './crewMap/crewMapHelpers';
+import { CrewMapTopAlerts } from './crewMap/CrewMapTopAlerts';
+import {
+  StopIntentPromptCard,
+  CrewMapFloatingControls,
+  FocusedRiderCard,
+} from './crewMap/CrewMapControlsAndCards';
 
-function escapeHtml(str?: string | null): string {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function calcHaversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371e3; // meters
-  const phi1 = (lat1 * Math.PI) / 180;
-  const phi2 = (lat2 * Math.PI) / 180;
-  const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
-  const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
-  const a = Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
-    Math.cos(phi1) * Math.cos(phi2) *
-    Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
-}
-
-function calcBearingDegrees(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const phi1 = (lat1 * Math.PI) / 180;
-  const phi2 = (lat2 * Math.PI) / 180;
-  const lambda1 = (lon1 * Math.PI) / 180;
-  const lambda2 = (lon2 * Math.PI) / 180;
-  const y = Math.sin(lambda2 - lambda1) * Math.cos(phi2);
-  const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(lambda2 - lambda1);
-  const theta = Math.atan2(y, x);
-  return ((theta * 180) / Math.PI + 360) % 360;
-}
-
-function getDirectionArrow(angle: number): { arrow: string; label: string } {
-  if (angle >= 337.5 || angle < 22.5) return { arrow: '↑', label: 'AHEAD' };
-  if (angle >= 22.5 && angle < 67.5) return { arrow: '↗', label: 'HALF-RIGHT' };
-  if (angle >= 67.5 && angle < 112.5) return { arrow: '→', label: 'RIGHT' };
-  if (angle >= 112.5 && angle < 157.5) return { arrow: '↘', label: 'BEHIND-RIGHT' };
-  if (angle >= 157.5 && angle < 202.5) return { arrow: '↓', label: 'BEHIND' };
-  if (angle >= 202.5 && angle < 247.5) return { arrow: '↙', label: 'BEHIND-LEFT' };
-  if (angle >= 247.5 && angle < 292.5) return { arrow: '←', label: 'LEFT' };
-  return { arrow: '↖', label: 'HALF-LEFT' };
-}
+export type { MapLayerType };
 
 interface MyLocationData {
   lat: number;
@@ -89,9 +52,10 @@ interface CrewLiveMapProps {
   onTrailRider?: (targetRiderId: string | null) => void;
   members: GroupMemberInfo[];
   sosAlert: SosAlert | null;
+  activeSosAlerts?: SosAlert[];
   theme?: AppTheme;
   onCancelSos?: () => void;
-  onDismissSos?: () => void;
+  onDismissSos?: (targetId?: string) => void;
   crewNotification?: CrewNotification | null;
   onDismissCrewNotification?: () => void;
   focusedRiderId?: string | null;
@@ -101,11 +65,8 @@ interface CrewLiveMapProps {
   externalMapLayer?: MapLayerType;
   onChangeMapLayer?: (layer: MapLayerType) => void;
   onSendCallout?: (preset: CalloutPreset) => void;
-  onOpenProfile?: () => void;
   hasActiveCallout?: boolean;
 }
-
-export type MapLayerType = 'dark' | 'streets' | 'satellite' | 'sunlight';
 
 export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
   myLocation,
@@ -120,6 +81,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
   onTrailRider,
   members,
   sosAlert,
+  activeSosAlerts,
   theme = 'dark',
   onCancelSos,
   onDismissSos,
@@ -132,7 +94,6 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
   externalMapLayer,
   onChangeMapLayer,
   onSendCallout,
-  onOpenProfile,
   hasActiveCallout = false,
 }) => {
 
@@ -146,7 +107,8 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
   const prevMyPosRef = useRef<{ lat: number; lon: number; speedKmh: number; heading: number | null } | null>(null);
   const memberMarkersRef = useRef<Map<string, L.Marker>>(new Map());
   const memberCacheRef = useRef<Map<string, { lat: number; lon: number; speedText: string; bearing: number | null; isOnline: boolean; isStopped: boolean; isHost: boolean; color: string; isStarred?: boolean }>>(new Map());
-  const sosMarkerRef = useRef<L.Marker | null>(null);
+  const sosMarkersRef = useRef<Map<string, L.Marker>>(new Map());
+  const seenSosTimestampsRef = useRef<Map<string, number>>(new Map());
 
   // Highway speed adaptive zoom & Smart Stop Intent
   const lastAutoZoomTsRef = useRef<number>(0);
@@ -168,13 +130,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
     if (pref === 'north' || pref === 'course') return pref;
     return 'course';
   });
-  const [stopIntentEnabled, setStopIntentEnabled] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('throttlelog_stop_intent_v1') !== 'false';
-    } catch {
-      return true;
-    }
-  });
+  const [stopIntentEnabled, setStopIntentEnabled] = useState<boolean>(getStopIntentEnabled);
 
   useEffect(() => {
     const syncPrefs = () => {
@@ -182,9 +138,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       if (savedOrient === 'north' || savedOrient === 'course') {
         setOrientationMode(savedOrient);
       }
-      try {
-        setStopIntentEnabled(localStorage.getItem('throttlelog_stop_intent_v1') !== 'false');
-      } catch { }
+      setStopIntentEnabled(getStopIntentEnabled());
     };
     window.addEventListener('throttlelog-hud-prefs', syncPrefs);
     return () => window.removeEventListener('throttlelog-hud-prefs', syncPrefs);
@@ -194,7 +148,11 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
     triggerHaptic(25);
     setOrientationMode(prev => {
       const next = prev === 'course' ? 'north' : 'course';
-      writeMigratedStorageKey('throttlelog_map_orientation', 'sasta_map_orientation', next);
+      writeMigratedStorageKey({
+        key: 'throttlelog_map_orientation',
+        value: next,
+        legacyKey: 'sasta_map_orientation',
+      });
       return next;
     });
   };
@@ -218,17 +176,6 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
 
   const [selectedRiderId, setSelectedRiderId] = useState<string | null>('me');
   const [hasInitialFit, setHasInitialFit] = useState(false);
-
-  // Expose universal navigation helper to global window for Leaflet popup click handlers
-  useEffect(() => {
-    (window as any).__navTo = (lat: number, lon: number) => {
-      triggerHaptic(30);
-      openGoogleMapsNavigation(lat, lon);
-    };
-    return () => {
-      delete (window as any).__navTo;
-    };
-  }, []);
 
   // Current heading from myLocation with persistence when stationary
   const myHeading = myLocation?.heading !== null && myLocation?.heading !== undefined ? myLocation.heading : null;
@@ -279,13 +226,13 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
 
   const trailingStats = useMemo(() => {
     if (!trailedMember || !trailedMember.location || !myLocation) return null;
-    const distMeters = calcHaversineMeters(
+    const distMeters = haversineDistance(
       myLocation.lat,
       myLocation.lon,
       trailedMember.location.lat,
       trailedMember.location.lon
     );
-    const targetBearing = calcBearingDegrees(
+    const targetBearing = calculateForwardBearing(
       myLocation.lat,
       myLocation.lon,
       trailedMember.location.lat,
@@ -373,7 +320,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
     if (trailingStats.distMeters > 1500 && now - lastTrailingLagRef.current > 180000) {
       lastTrailingLagRef.current = now;
       playWarningChime();
-      speakAlert(`Trailing alert: ${trailedMember.name} is ${formatDistance(trailingStats.distMeters)} ahead.`);
+      speakAlert(`Trailing alert: ${trailedMember.name} is ${formatCrewMeters(trailingStats.distMeters)} ahead.`);
     }
   }, [trailingStats?.distMeters, trailedMember?.name]);
 
@@ -396,16 +343,6 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
   }, [focusedRiderId, members, myLocation]);
 
   const isLight = theme === 'light';
-
-  // Format speed (standardized on km/h)
-  const formatSpeed = (kmh: number) => `${Math.round(kmh)} km/h`;
-
-  // Format distance (standardized on m / km)
-  const formatDistance = (meters?: number) => {
-    if (meters === undefined || meters === null) return '...';
-    if (meters < 1000) return `${Math.round(meters)} m`;
-    return `${(meters / 1000).toFixed(1)} km`;
-  };
 
   // inRoads-style Convoy Pack Spread & Shape Intelligence
   const convoySpreadData = useMemo(() => {
@@ -518,51 +455,17 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
     };
   }, []);
 
-  // Handle Tile Layer Changes (ArcGIS Dark Gray Canvas, OSM Streets, Satellite via ArcGIS)
+  // Handle Tile Layer Changes
   useEffect(() => {
     if (!mapInstanceRef.current) return;
     const map = mapInstanceRef.current;
 
-    if (tileLayerRef.current) {
-      tileLayerRef.current.remove();
-      tileLayerRef.current = null;
-    }
-    if (overlayTileLayerRef.current) {
-      overlayTileLayerRef.current.remove();
-      overlayTileLayerRef.current = null;
-    }
-
-    if (mapLayer === 'streets') {
-      tileLayerRef.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap contributors',
-      }).addTo(map);
-    } else if (mapLayer === 'satellite') {
-      tileLayerRef.current = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-        maxZoom: 19,
-        maxNativeZoom: 18,
-        attribution: '&copy; Esri World Imagery',
-      }).addTo(map);
-      overlayTileLayerRef.current = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
-        maxZoom: 19,
-        maxNativeZoom: 18,
-        opacity: 0.85,
-      }).addTo(map);
-    } else if (mapLayer === 'sunlight') {
-      // High-contrast, maximum luminance OSM base with contrast/saturation boost
-      tileLayerRef.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap',
-        className: 'sunlight-map-tiles',
-      }).addTo(map);
-    } else {
-      // Pristine Dark Mode Map (High-performance, zero-key OSM with dark cockpit filter)
-      tileLayerRef.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap Dark',
-        className: 'dark-map-tiles',
-      }).addTo(map);
-    }
+    const { baseLayer, overlayLayer } = applyBaseMapTileLayer(map, mapLayer, {
+      baseLayer: tileLayerRef.current,
+      overlayLayer: overlayTileLayerRef.current,
+    });
+    tileLayerRef.current = baseLayer;
+    overlayTileLayerRef.current = overlayLayer;
 
     const layerTimer = setTimeout(() => {
       if (mapInstanceRef.current === map) map.invalidateSize();
@@ -654,15 +557,19 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
     `;
     const finishIcon = L.divIcon({ className: 'route-finish-badge', html: finishHtml, iconAnchor: [24, 10] });
     const finishMarker = L.marker([endPt.lat, endPt.lon], { icon: finishIcon, zIndexOffset: 700 }).addTo(map);
-    const finishPopup = `
-      <div style="font-family:var(--font-chivo),sans-serif; text-align:center; padding:4px; min-width:140px;">
-        <div style="font-weight:900; font-size:12px; color:#fff; margin-bottom:2px;">${escapeHtml(activeRoute.name || 'Destination')}</div>
-        <div style="font-size:10px; color:#38bdf8; margin-bottom:8px;">${activeRoute.totalDistanceKm.toFixed(1)} km Total</div>
-        <button onclick="window.__navTo(${endPt.lat}, ${endPt.lon})" style="width:100%; background:#06b6d4; color:#080c10; font-weight:900; font-size:10px; padding:6px; border-radius:6px; border:none; cursor:pointer;">
-          Open Google Maps
-        </button>
-      </div>
-    `;
+    const finishPopup = createNavPopupElement({
+      title: activeRoute.name || 'Destination',
+      titleFontSize: '12px',
+      subtitle: `${activeRoute.totalDistanceKm.toFixed(1)} km Total`,
+      subtitleColor: '#38bdf8',
+      subtitleFontSize: '10px',
+      buttonLabel: 'Open Google Maps',
+      buttonBg: '#06b6d4',
+      buttonFontSize: '10px',
+      buttonPadding: '6px',
+      lat: endPt.lat,
+      lon: endPt.lon,
+    });
     finishMarker.bindPopup(finishPopup, { offset: [0, -10] });
     routeMarkersRef.current.push(finishMarker);
 
@@ -677,15 +584,19 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
         `;
         const stopIcon = L.divIcon({ className: 'route-pitstop-badge', html: stopHtml, iconAnchor: [20, 10] });
         const stopMarker = L.marker([stop.lat, stop.lon], { icon: stopIcon, zIndexOffset: 650 }).addTo(map);
-        const stopPopup = `
-          <div style="font-family:var(--font-chivo),sans-serif; text-align:center; padding:4px; min-width:140px;">
-            <div style="font-weight:900; font-size:11px; color:#fff;">${tag}: ${escapeHtml(stop.name)}</div>
-            <div style="font-size:9px; color:#94a3b8; margin-bottom:6px;">${stop.distanceKm.toFixed(1)} km mark</div>
-            <button onclick="window.__navTo(${stop.lat}, ${stop.lon})" style="width:100%; background:#38bdf8; color:#080c10; font-weight:900; font-size:9px; padding:5px; border-radius:6px; border:none; cursor:pointer;">
-              Navigate in Maps
-            </button>
-          </div>
-        `;
+        const stopPopup = createNavPopupElement({
+          title: `${tag}: ${stop.name || 'Pit Stop'}`,
+          titleFontSize: '11px',
+          subtitle: `${stop.distanceKm.toFixed(1)} km mark`,
+          subtitleColor: '#94a3b8',
+          subtitleFontSize: '9px',
+          buttonLabel: 'Navigate in Maps',
+          buttonBg: '#38bdf8',
+          buttonFontSize: '9px',
+          buttonPadding: '5px',
+          lat: stop.lat,
+          lon: stop.lon,
+        });
         stopMarker.bindPopup(stopPopup, { offset: [0, -10] });
         routeMarkersRef.current.push(stopMarker);
       });
@@ -710,7 +621,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
     const map = mapInstanceRef.current;
     const pos: L.LatLngTuple = [myLocation.lat, myLocation.lon];
     const initial = myRiderName ? myRiderName.trim().charAt(0).toUpperCase() : 'R';
-    const color = myColor || '#00f0ff';
+    const color = sanitizeHexColor(myColor, '#00f0ff');
     const heading = myLocation.heading !== null && myLocation.heading !== undefined ? myLocation.heading : null;
 
     // Counter-rotation so text & initials stay 100% horizontal and upright at all times
@@ -784,10 +695,8 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
     if (!myMarkerRef.current) {
       myMarkerRef.current = L.marker(pos, { icon, zIndexOffset: 1000 }).addTo(map);
       myMarkerRef.current.on('click', () => {
-        triggerHaptic(30);
-        if (onOpenProfile) {
-          onOpenProfile();
-        }
+        triggerHaptic(25);
+        setSelectedRiderId('me');
       });
       prevMyPosRef.current = { lat: myLocation.lat, lon: myLocation.lon, speedKmh: myLocation.speedKmh, heading, name: myRiderName, color, orientationMode, isHost, targetMapRotation } as any;
     } else {
@@ -856,9 +765,10 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
     visibleMembers.forEach(m => {
       if (!m.location) return;
       const pos: L.LatLngTuple = [m.location.lat, m.location.lon];
-      const initial = m.name.charAt(0).toUpperCase() || 'R';
-      const color = m.color || '#ffe600';
-      const speed = formatSpeed(m.location.speedKmh);
+      const safeName = (m.name || 'Rider').trim() || 'Rider';
+      const initial = safeName.charAt(0).toUpperCase() || 'R';
+      const color = sanitizeHexColor(m.color, '#ffe600');
+      const speed = formatCrewSpeed(m.location.speedKmh);
       const isStopped = m.location.status === 'stopped' || m.location.speedKmh < 2.0;
       const bearing = m.location.bearing;
       const isOnline = m.isOnline !== false;
@@ -892,14 +802,14 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       const statusBg = !isOnline || isStale ? '#0f172a' : isStopped ? 'rgba(245,158,11,0.15)' : 'rgba(16,185,129,0.15)';
 
       const html = `
-        <div style="position:relative; width:44px; height:44px; display:flex; align-items:center; justify-content:center; opacity:${opacity}; cursor:pointer;" title="Tap to focus ${escapeHtml(m.name)}">
+        <div style="position:relative; width:44px; height:44px; display:flex; align-items:center; justify-content:center; opacity:${opacity}; cursor:pointer;" title="Tap to focus ${escapeHtml(safeName)}">
           ${leaderCrown}
           ${bearingArrow}
           <div class="upright-counter-rotate" style="width:28px; height:28px; border-radius:50%; background:${color}; border:2px solid #080c10; box-shadow:0 0 8px ${color}, 0 2px 4px rgba(0,0,0,0.6); display:flex; align-items:center; justify-content:center; color:#080c10; font-family:monospace; font-weight:900; font-size:11px; transform:rotate(${memberCounterRotation}deg); transform-origin:center center; transition:transform 0.3s ease;">
             ${escapeHtml(initial)}
           </div>
           <div class="upright-counter-rotate" data-translate-x="center" style="position:absolute; bottom:-16px; left:50%; transform:translateX(-50%) rotate(${memberCounterRotation}deg); transform-origin:center center; background:#0f172a; border:1px solid ${color}; color:${color}; font-family:monospace; font-size:8px; font-weight:bold; padding:1px 4px; border-radius:3px; white-space:nowrap; box-shadow:0 2px 5px rgba(0,0,0,0.85); transition:transform 0.3s ease;">
-            ${escapeHtml(m.name)}
+            ${escapeHtml(safeName)}
           </div>
           <div class="upright-counter-rotate live-rider-speed" data-translate-x="center" style="position:absolute; bottom:-28px; left:50%; transform:translateX(-50%) rotate(${memberCounterRotation}deg); transform-origin:center center; background:${statusBg}; border:1px solid ${statusColor}; color:${statusColor}; font-family:monospace; font-size:7px; font-weight:900; padding:0.5px 3.5px; border-radius:3px; white-space:nowrap; box-shadow:0 1px 3px rgba(0,0,0,0.7); transition:transform 0.3s ease; letter-spacing:0.3px;">
             ${statusTag}
@@ -908,7 +818,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       `;
 
       const icon = L.divIcon({
-        className: `live-rider-marker-${m.riderId}`,
+        className: `live-rider-marker-${sanitizeCssIdentifier(m.riderId, 'peer')}`,
         html,
         iconSize: [44, 44],
         iconAnchor: [22, 22],
@@ -994,49 +904,71 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
     if (!mapInstanceRef.current) return;
     const map = mapInstanceRef.current;
 
-    const hasValidSosCoords =
-      sosAlert &&
-      Number.isFinite(sosAlert.lat) &&
-      Number.isFinite(sosAlert.lon) &&
-      !(sosAlert.lat === 0 && sosAlert.lon === 0);
+    const resolvedAlerts = (activeSosAlerts && activeSosAlerts.length > 0)
+      ? activeSosAlerts
+      : (sosAlert ? [sosAlert] : []);
 
-    if (!hasValidSosCoords) {
-      if (sosMarkerRef.current) {
-        sosMarkerRef.current.remove();
-        sosMarkerRef.current = null;
+    const validAlerts = resolvedAlerts.filter(
+      alert =>
+        Number.isFinite(alert.lat) &&
+        Number.isFinite(alert.lon) &&
+        !(alert.lat === 0 && alert.lon === 0)
+    );
+    const activeIds = new Set(validAlerts.map(a => a.fromId || a.fromName || 'sos'));
+
+    // Remove cleared SOS beacons
+    sosMarkersRef.current.forEach((marker, id) => {
+      if (!activeIds.has(id)) {
+        marker.remove();
+        sosMarkersRef.current.delete(id);
+        seenSosTimestampsRef.current.delete(id);
       }
-      return;
-    }
-
-    const pos: L.LatLngTuple = [sosAlert.lat, sosAlert.lon];
-    const html = `
-      <div style="position:relative; width:40px; height:40px; display:flex; align-items:center; justify-content:center;">
-        <div style="position:absolute; width:38px; height:38px; border-radius:50%; background:#ef4444; opacity:0.3; border:2px solid #ef4444;"></div>
-        <div style="position:relative; width:28px; height:28px; border-radius:50%; background:#ef4444; border:2px solid #fff; box-shadow:0 0 12px #ef4444; display:flex; align-items:center; justify-content:center; color:#fff; font-weight:900; font-size:14px;">
-          !
-        </div>
-        <div style="position:absolute; top:-18px; left:50%; transform:translateX(-50%); background:#7f1d1d; border:1px solid #ef4444; color:#fff; font-family:monospace; font-size:9px; font-weight:900; padding:1px 4px; border-radius:3px; white-space:nowrap;">
-          SOS: ${escapeHtml(sosAlert.fromName)}
-        </div>
-      </div>
-    `;
-
-    const icon = L.divIcon({
-      className: 'live-rider-sos-beacon',
-      html,
-      iconSize: [40, 40],
-      iconAnchor: [20, 20],
     });
 
-    if (!sosMarkerRef.current) {
-      sosMarkerRef.current = L.marker(pos, { icon, zIndexOffset: 2000 }).addTo(map);
-    } else {
-      sosMarkerRef.current.setIcon(icon);
-      sosMarkerRef.current.setLatLng(pos);
-    }
+    // Render all concurrent SOS beacons simultaneously
+    let latestNewAlertPos: L.LatLngTuple | null = null;
+    validAlerts.forEach(alert => {
+      const key = alert.fromId || alert.fromName || 'sos';
+      const pos: L.LatLngTuple = [alert.lat, alert.lon];
+      const html = `
+        <div style="position:relative; width:40px; height:40px; display:flex; align-items:center; justify-content:center;">
+          <div style="position:absolute; width:38px; height:38px; border-radius:50%; background:#ef4444; opacity:0.3; border:2px solid #ef4444;"></div>
+          <div style="position:relative; width:28px; height:28px; border-radius:50%; background:#ef4444; border:2px solid #fff; box-shadow:0 0 12px #ef4444; display:flex; align-items:center; justify-content:center; color:#fff; font-weight:900; font-size:14px;">
+            !
+          </div>
+          <div style="position:absolute; top:-18px; left:50%; transform:translateX(-50%); background:#7f1d1d; border:1px solid #ef4444; color:#fff; font-family:monospace; font-size:9px; font-weight:900; padding:1px 4px; border-radius:3px; white-space:nowrap;">
+            SOS: ${escapeHtml(alert.fromName)}
+          </div>
+        </div>
+      `;
 
-    map.flyTo(pos, 16, { animate: true, duration: 1.2 });
-  }, [sosAlert]);
+      const icon = L.divIcon({
+        className: 'live-rider-sos-beacon',
+        html,
+        iconSize: [40, 40],
+        iconAnchor: [20, 20],
+      });
+
+      const existing = sosMarkersRef.current.get(key);
+      if (!existing) {
+        sosMarkersRef.current.set(key, L.marker(pos, { icon, zIndexOffset: 2000 }).addTo(map));
+      } else {
+        existing.setIcon(icon);
+        existing.setLatLng(pos);
+      }
+
+      if (seenSosTimestampsRef.current.get(key) !== alert.timestamp) {
+        seenSosTimestampsRef.current.set(key, alert.timestamp);
+        if (!latestNewAlertPos) {
+          latestNewAlertPos = pos;
+        }
+      }
+    });
+
+    if (latestNewAlertPos) {
+      map.flyTo(latestNewAlertPos, 16, { animate: true, duration: 1.2 });
+    }
+  }, [sosAlert, activeSosAlerts]);
 
 
   // Dynamic Initial Bounds: auto-encompass active riders on cold-start ONLY (never hijacks camera mid-ride)
@@ -1143,654 +1075,78 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       {/* ─────────────────────────────────────────────────────────────
           UNIFIED TOP FLOATING ALERT & GUIDANCE STACK (NON-OVERLAPPING)
       ───────────────────────────────────────────────────────────── */}
-      {(sosAlert ||
-        (trailedMember && trailingStats) ||
-        !myLocation ||
-        (isOnRadar && !trailedRiderId && convoySpreadData) ||
-        (isOnRadar && crewNotification) ||
-        (isOnRadar && !trailedRiderId && squadLeader && squadLeader.riderId !== 'me')) && (
-          <div
-            id="map-top-alert-stack"
-            style={{
-              top: !sosAlert && hasActiveCallout
-                ? 'calc(var(--safe-top, 0px) + 9.75rem)'
-                : 'calc(var(--safe-top, 0px) + 4.1rem)',
-              left: 'max(0.6rem, var(--safe-left, 0px))',
-              right: 'max(0.6rem, var(--safe-right, 0px))',
-            }}
-            className="absolute z-30 pointer-events-none flex flex-col items-center gap-1.5"
-          >
-            {/* 1. SOS BANNER OVERLAY (Highest Priority) */}
-            {sosAlert && (() => {
-              const isMySos = myRiderId && sosAlert.fromId
-                ? sosAlert.fromId === myRiderId
-                : Boolean(
-                  (sosAlert.fromId && sosAlert.fromId === myRiderName) ||
-                  (sosAlert.fromName && sosAlert.fromName.trim().toLowerCase() === (myRiderName || '').trim().toLowerCase())
-                );
-              return (
-                <div className="pointer-events-auto w-full max-w-md animate-in slide-in-from-top-2 duration-200">
-                  <div className={`w-full p-2.5 rounded-2xl backdrop-blur-md border-2 font-sans text-xs shadow-2xl flex items-center justify-between gap-2 ${isMySos
-                    ? isLight ? 'bg-amber-50/98 border-amber-500 text-amber-950' : 'bg-amber-950/95 border-amber-500 text-white'
-                    : isLight ? 'bg-rose-50/98 border-rose-500 text-rose-950' : 'bg-rose-950/95 border-rose-500 text-white'
-                    }`}>
-                    <div className="flex items-center gap-1.5 truncate">
-                      <AlertTriangle className={`w-4 h-4 shrink-0 animate-pulse ${isLight ? 'text-rose-700' : 'text-rose-400'}`} />
-                      <span className={`font-bold truncate text-[11px] ${isMySos
-                        ? isLight ? 'text-amber-900' : 'text-amber-300'
-                        : isLight ? 'text-rose-800' : 'text-rose-300'
-                        }`}>
-                        {isMySos ? 'YOU BROADCAST EMERGENCY SOS' : `EMERGENCY SOS: ${sosAlert.fromName}`}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {isMySos ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            triggerHaptic(50);
-                            if (onCancelSos) onCancelSos();
-                            else if (onDismissSos) onDismissSos();
-                          }}
-                          className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-md shadow-emerald-950/40 cursor-pointer transition-all active:scale-95 animate-pulse"
-                          title="Notify entire squad that you are safe"
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                          <span>I&apos;m Safe / Cancel SOS</span>
-                        </button>
-                      ) : (() => {
-                        const hasSosCoords =
-                          Number.isFinite(sosAlert.lat) &&
-                          Number.isFinite(sosAlert.lon) &&
-                          !(sosAlert.lat === 0 && sosAlert.lon === 0);
-                        const waText = hasSosCoords
-                          ? `${sosAlert.fromName}, we received your emergency SOS! The squad is en route to your GPS location: https://maps.google.com/?q=${sosAlert.lat.toFixed(6)},${sosAlert.lon.toFixed(6)}`
-                          : `${sosAlert.fromName}, we received your emergency SOS alert! Responding now — awaiting your live GPS fix.`;
-                        return (
-                          <>
-                            <a
-                              href={`https://wa.me/?text=${encodeURIComponent(waText)}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] flex items-center gap-1 cursor-pointer transition-all active:scale-95"
-                              title="Send WhatsApp emergency confirmation to rider"
-                            >
-                              <Share2 className="w-3 h-3" />
-                              <span>WhatsApp</span>
-                            </a>
-                            {hasSosCoords ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  triggerHaptic(30);
-                                  openGoogleMapsNavigation(sosAlert.lat, sosAlert.lon, sosAlert.fromName);
-                                }}
-                                className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-[10px] flex items-center gap-1 cursor-pointer transition-all active:scale-95"
-                                title="Navigate to emergency location in Google Maps"
-                              >
-                                <Navigation className="w-3 h-3" />
-                                <span>Navigate</span>
-                              </button>
-                            ) : (
-                              <span className="px-2 py-1 rounded-lg bg-slate-700/80 text-slate-300 font-bold text-[10px]">
-                                No GPS Fix
-                              </span>
-                            )}
-                            {onDismissSos && (
-                              <button
-                                type="button"
-                                onClick={onDismissSos}
-                                title="Dismiss alert locally"
-                                aria-label="Dismiss SOS alert"
-                                className={`p-1 rounded-lg border cursor-pointer transition-all active:scale-95 ${isLight
-                                  ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-700'
-                                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
-                                  }`}
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </>
-                        );
-                      })()}
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* 2. TRAILING RIDER LIVE GUIDANCE HUD */}
-            {trailedMember && trailingStats && (
-              <div className="pointer-events-auto w-full max-w-md animate-in slide-in-from-top-2 duration-150">
-                <div className={`w-full px-3 py-2 rounded-2xl backdrop-blur-xl border-2 border-amber-500/80 font-sans shadow-2xl flex items-center justify-between gap-2 ${isLight ? 'bg-white/95 text-slate-900' : 'bg-slate-950/95 text-white'
-                  }`}>
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-8 h-8 rounded-xl bg-amber-500 text-slate-950 font-black text-base flex items-center justify-center shrink-0 shadow-md">
-                      {trailingStats.direction.arrow}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 truncate">
-                        <span className={`font-heading font-black text-xs truncate flex items-center gap-1 ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
-                          {(trailedMember.isHost || trailedMember.riderId === leaderId) ? (
-                            <Crown className="w-3.5 h-3.5 shrink-0" />
-                          ) : (
-                            <Navigation className="w-3.5 h-3.5 shrink-0" />
-                          )}
-                          <span className="truncate">{trailedMember.name}</span>
-                        </span>
-                        <span className={`text-[10px] font-bold shrink-0 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                          {trailingStats.direction.label}
-                        </span>
-                      </div>
-                      <div className={`text-[11px] flex items-center gap-2 telemetry-num ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-                        <span className={`font-black ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`}>
-                          {formatDistance(trailingStats.distMeters)}
-                        </span>
-                        <span>•</span>
-                        <span className={isLight ? 'text-slate-600' : 'text-slate-400'}>
-                          {trailingStats.isStopped
-                            ? 'STOPPED'
-                            : `${Math.round(trailingStats.speedKmh || 0)} km/h`}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {trailedMember.location && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerHaptic(25);
-                          openGoogleMapsNavigation(trailedMember.location!.lat, trailedMember.location!.lon, trailedMember.name);
-                        }}
-                        className="p-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold text-xs flex items-center gap-1 cursor-pointer transition-all active:scale-95 shadow-md"
-                        title="Open Google Maps navigation to rider"
-                        aria-label="Open Google Maps navigation to rider"
-                      >
-                        <Navigation className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic(30);
-                        onTrailRider?.(null);
-                        speakAlert('Stopped trailing rider');
-                      }}
-                      className={`p-1.5 rounded-xl border cursor-pointer transition-all active:scale-95 ${isLight
-                        ? 'bg-slate-100 hover:bg-rose-50 border-slate-300 hover:border-rose-400 text-slate-600 hover:text-rose-700'
-                        : 'bg-slate-800 hover:bg-rose-950 border-slate-700 hover:border-rose-500 text-slate-300 hover:text-rose-300'
-                        }`}
-                      title="Stop trailing"
-                      aria-label="Stop trailing rider"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* 3. Cold-Start Satellite Acquisition Pill */}
-            {!myLocation && (
-              <div className={`px-3 py-1 rounded-full backdrop-blur-md border font-sans text-[11px] font-bold shadow-xl flex items-center gap-1.5 whitespace-nowrap animate-in fade-in ${isLight
-                ? 'bg-amber-50/95 border-amber-400 text-amber-900'
-                : 'bg-slate-950/92 border-amber-500/50 text-amber-300'
-                }`}>
-                <span className="w-2 h-2 rounded-full bg-amber-500" />
-                <span>Acquiring GPS fix...</span>
-              </div>
-            )}
-
-            {/* 4. INROADS-STYLE CONVOY PACK SPREAD HUD (1-TAP FIT ALL RIDERS) */}
-            {isOnRadar && !trailedRiderId && convoySpreadData && (
-              <button
-                type="button"
-                onClick={handleFitAllRiders}
-                className={`pointer-events-auto px-3.5 py-1.5 rounded-full backdrop-blur-md border shadow-xl font-sans text-[11px] font-bold flex items-center gap-2 cursor-pointer transition-all active:scale-95 whitespace-nowrap animate-in fade-in telemetry-num ${convoySpreadData.state === 'separated'
-                  ? isLight ? 'bg-rose-50/95 border-rose-400 text-rose-900 animate-pulse' : 'bg-rose-950/95 border-rose-500 text-rose-200 animate-pulse shadow-rose-950/60'
-                  : convoySpreadData.state === 'stretched'
-                    ? isLight ? 'bg-amber-50/95 border-amber-400 text-amber-900' : 'bg-amber-950/95 border-amber-500/70 text-amber-200 shadow-amber-950/40'
-                    : isLight ? 'bg-white/95 border-emerald-400 text-slate-900' : 'bg-slate-950/95 border-emerald-500/60 text-white shadow-emerald-950/30'
-                  }`}
-                title="Tap to fit all convoy riders into map view"
-              >
-                <span className={`w-2 h-2 rounded-full shrink-0 ${convoySpreadData.state === 'separated'
-                  ? 'bg-rose-500 animate-ping'
-                  : convoySpreadData.state === 'stretched'
-                    ? 'bg-amber-500'
-                    : 'bg-emerald-500'
-                  }`} />
-                {convoySpreadData.state === 'separated' ? (
-                  <span>
-                    <span className={`font-black ${isLight ? 'text-rose-700' : 'text-rose-400'}`}>PACK SPREAD</span>
-                    <span className="mx-1 text-slate-400">•</span>
-                    <span>{convoySpreadData.farthestMember.name} {formatDistance(convoySpreadData.maxDist)} behind</span>
-                  </span>
-                ) : convoySpreadData.state === 'stretched' ? (
-                  <span>
-                    <span className={`font-black ${isLight ? 'text-amber-800' : 'text-amber-400'}`}>CONVOY STRETCHED</span>
-                    <span className="mx-1 text-slate-400">•</span>
-                    <span>{convoySpreadData.totalRiders} riders · {formatDistance(convoySpreadData.maxDist)}</span>
-                  </span>
-                ) : (
-                  <span>
-                    <span className={`font-black ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>CONVOY TIGHT</span>
-                    <span className="mx-1 text-slate-400">•</span>
-                    <span>{convoySpreadData.totalRiders} riders · {formatDistance(convoySpreadData.maxDist)}</span>
-                  </span>
-                )}
-              </button>
-            )}
-
-            {/* 5. CREW EVENT NOTIFICATION TOAST (Join / Leave / Host Closed) */}
-            {isOnRadar && crewNotification && (
-              <div className="pointer-events-auto w-full sm:max-w-sm animate-in slide-in-from-top-2 duration-200">
-                <div className={`p-2.5 rounded-xl backdrop-blur-md border shadow-xl flex items-center justify-between gap-2 font-sans text-xs ${crewNotification.type === 'join'
-                  ? isLight ? 'bg-emerald-50/95 border-emerald-400 text-emerald-900' : 'bg-emerald-950/92 border-emerald-500/60 text-emerald-200 shadow-emerald-950/40'
-                  : crewNotification.type === 'leave'
-                    ? isLight ? 'bg-white/95 border-slate-300 text-slate-800' : 'bg-slate-900/92 border-slate-700 text-slate-300 shadow-black/40'
-                    : isLight ? 'bg-cyan-50/95 border-cyan-400 text-cyan-900' : 'bg-cyan-950/92 border-cyan-500/60 text-cyan-200 shadow-cyan-950/40'
-                  }`}>
-                  <span className="font-bold truncate">{crewNotification.text}</span>
-                  {onDismissCrewNotification && (
-                    <button
-                      type="button"
-                      onClick={onDismissCrewNotification}
-                      aria-label="Dismiss notification"
-                      className={`p-0.5 cursor-pointer ${isLight ? 'text-slate-500 hover:text-slate-900' : 'text-slate-400 hover:text-white'}`}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* 6. 1-TAP FOLLOW SQUAD LEADER PILL (WHEN NOT TRAILING) */}
-            {isOnRadar && !trailedRiderId && squadLeader && squadLeader.riderId !== 'me' && (
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(30);
-                  onTrailRider?.(squadLeader.riderId);
-                  speakAlert(`Now trailing ride leader ${squadLeader.name}`);
-                }}
-                className={`pointer-events-auto px-3.5 py-1.5 rounded-full border font-sans text-xs font-black shadow-xl flex items-center gap-1.5 cursor-pointer transition-all active:scale-95 backdrop-blur-md animate-in slide-in-from-top-1 duration-150 telemetry-num ${isLight
-                  ? 'bg-white/95 hover:bg-amber-50 border-amber-400 text-amber-800'
-                  : 'bg-slate-950/92 hover:bg-slate-900 border-amber-500/70 text-amber-300'
-                  }`}
-              >
-                <Crown className="w-3.5 h-3.5 shrink-0" />
-                <span>Follow Leader ({squadLeader.name})</span>
-                {squadLeader.distanceFromMeMeters !== undefined && (
-                  <span className={`text-[10px] px-1.5 rounded ${isLight ? 'text-amber-800 bg-amber-100' : 'text-amber-300 bg-amber-500/20'
-                    }`}>
-                    {formatDistance(squadLeader.distanceFromMeMeters)}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {/* 6B. CLAIM RIDE LEAD PILL (When squad has members & no active lead assigned) */}
-            {isOnRadar && !squadLeader && !isHost && members.some(m => m.isOnline !== false) && onClaimSquadLeader && (
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(30);
-                  onClaimSquadLeader();
-                }}
-                className={`pointer-events-auto px-3.5 py-1.5 rounded-full border font-sans text-xs font-black shadow-xl flex items-center gap-1.5 cursor-pointer transition-all active:scale-95 backdrop-blur-md animate-in slide-in-from-top-1 duration-150 ${isLight
-                  ? 'bg-white/95 hover:bg-amber-50 border-amber-400 text-amber-800'
-                  : 'bg-slate-950/92 hover:bg-slate-900 border-amber-500/60 text-amber-300'
-                  }`}
-                title="Designate yourself as Ride Lead for this squad"
-              >
-                <Crown className="w-3.5 h-3.5 shrink-0" />
-                <span>Claim Ride Lead</span>
-              </button>
-            )}
-          </div>
-        )}
+      <CrewMapTopAlerts
+        isLight={isLight}
+        isOnRadar={isOnRadar}
+        isHost={isHost}
+        hasActiveCallout={hasActiveCallout}
+        myRiderId={myRiderId}
+        myRiderName={myRiderName}
+        hasMyLocation={Boolean(myLocation)}
+        members={members}
+        leaderId={leaderId}
+        trailedRiderId={trailedRiderId}
+        trailedMember={trailedMember}
+        trailingStats={trailingStats}
+        squadLeader={squadLeader}
+        convoySpreadData={convoySpreadData}
+        sosAlert={sosAlert}
+        activeSosAlerts={activeSosAlerts}
+        crewNotification={crewNotification}
+        onDismissSos={onDismissSos}
+        onCancelSos={onCancelSos}
+        onTrailRider={onTrailRider}
+        onClaimSquadLeader={onClaimSquadLeader}
+        onDismissCrewNotification={onDismissCrewNotification}
+        onFitAllRiders={handleFitAllRiders}
+      />
 
       {/* ─────────────────────────────────────────────────────────────
           SMART STOP INTENT PROMPT ("Tell, Don't Poll" One-Tap FYIs)
       ───────────────────────────────────────────────────────────── */}
       {isOnRadar && stopIntentActive && (
-        <div
-          style={{
-            bottom: 'max(5.5rem, calc(var(--safe-bottom, 0px) + 5.2rem))',
-            left: 'max(1rem, var(--safe-left, 0px))',
-            right: 'max(1rem, var(--safe-right, 0px))',
-          }}
-          className="absolute z-40 flex justify-center pointer-events-none animate-in slide-in-from-bottom-2 duration-200"
-        >
-          <div className={`pointer-events-auto max-w-sm w-full p-2.5 rounded-2xl border shadow-2xl backdrop-blur-md font-sans text-xs flex flex-col gap-2 ${isLight
-            ? 'bg-white/95 border-cyan-500/60 text-slate-900'
-            : 'bg-slate-950/95 border-cyan-500/60 text-white'
-            }`}>
-            <div className={`flex items-center justify-between ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-              <span className={`font-heading font-black text-[11px] uppercase tracking-wider flex items-center gap-1.5 ${isLight ? 'text-cyan-700' : 'text-cyan-300'}`}>
-                <AlertTriangle className="w-3.5 h-3.5" />
-                <span>Cruising Paused • Broadcast Stop?</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setStopIntentActive(false)}
-                aria-label="Dismiss stop prompt"
-                className={`p-0.5 cursor-pointer ${isLight ? 'text-slate-500 hover:text-slate-900' : 'text-slate-400 hover:text-white'}`}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(30);
-                  const preset = CALLOUT_PRESETS.find(p => p.type === 'fuel') || CALLOUT_PRESETS[0];
-                  if (onSendCallout) onSendCallout(preset);
-                  setStopIntentActive(false);
-                }}
-                className={`flex-1 py-1.5 px-2 rounded-xl border font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 ${isLight
-                  ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-800'
-                  : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-500/50 text-amber-300'
-                  }`}
-              >
-                <Fuel className="w-3.5 h-3.5" /> Fuel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(30);
-                  const preset = CALLOUT_PRESETS.find(p => p.type === 'chai') || CALLOUT_PRESETS[1];
-                  if (onSendCallout) onSendCallout(preset);
-                  setStopIntentActive(false);
-                }}
-                className={`flex-1 py-1.5 px-2 rounded-xl border font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 ${isLight
-                  ? 'bg-orange-50 hover:bg-orange-100 border-orange-300 text-orange-800'
-                  : 'bg-orange-500/20 hover:bg-orange-500/30 border-orange-500/50 text-orange-300'
-                  }`}
-              >
-                <Coffee className="w-3.5 h-3.5" /> Chai
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(30);
-                  const preset = CALLOUT_PRESETS.find(p => p.type === 'regroup') || CALLOUT_PRESETS[2];
-                  if (onSendCallout) onSendCallout(preset);
-                  setStopIntentActive(false);
-                }}
-                className={`flex-1 py-1.5 px-2 rounded-xl border font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 ${isLight
-                  ? 'bg-cyan-50 hover:bg-cyan-100 border-cyan-300 text-cyan-800'
-                  : 'bg-cyan-500/20 hover:bg-cyan-500/30 border-cyan-500/50 text-cyan-300'
-                  }`}
-              >
-                <Compass className="w-3.5 h-3.5" /> Regroup
-              </button>
-            </div>
-          </div>
-        </div>
+        <StopIntentPromptCard
+          isLight={isLight}
+          onDismiss={() => setStopIntentActive(false)}
+          onSendCallout={onSendCallout}
+        />
       )}
 
       {/* ─────────────────────────────────────────────────────────────
           GOOGLE MAPS-STYLE FLOATING MAP CONTROLS (BOTTOM-RIGHT)
       ───────────────────────────────────────────────────────────── */}
-      <div
-        style={{
-          bottom: activeRoute
-            ? 'max(8.25rem, calc(var(--safe-bottom, 0px) + 7.95rem))'
-            : 'max(4.5rem, calc(var(--safe-bottom, 0px) + 4.2rem))',
-          right: 'max(0.75rem, var(--safe-right, 0px))',
+      <CrewMapFloatingControls
+        isLight={isLight}
+        hasActiveRoute={Boolean(activeRoute)}
+        mapLayer={mapLayer}
+        orientationMode={orientationMode}
+        effectiveCourseHeading={effectiveCourseHeading}
+        isRecenteredOnMe={selectedRiderId === 'me'}
+        onZoomIn={() => mapInstanceRef.current?.zoomIn()}
+        onZoomOut={() => mapInstanceRef.current?.zoomOut()}
+        onCycleMapLayer={() => {
+          const next: MapLayerType =
+            mapLayer === 'dark' ? 'streets' : mapLayer === 'streets' ? 'sunlight' : mapLayer === 'sunlight' ? 'satellite' : 'dark';
+          setMapLayer(next);
+          onChangeMapLayer?.(next);
         }}
-        className="absolute z-40 flex flex-col items-center gap-2 pointer-events-auto"
-      >
-        {/* Zoom In / Out hidden on <768px phones and compact landscape so controls stay clear of TopMapCapsule; pinch-to-zoom works on mobile */}
-        <div className="flex flex-col gap-1.5 mb-0.5">
-          <div className="hidden md:flex mobile-landscape-hidden flex-col gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic(15);
-                mapInstanceRef.current?.zoomIn();
-              }}
-              className={`w-11 h-11 rounded-2xl backdrop-blur-md border shadow-xl flex items-center justify-center cursor-pointer transition-all active:scale-90 text-xl font-black ${isLight
-                ? 'bg-white/95 border-slate-300 text-slate-800 hover:bg-slate-100 hover:border-slate-400'
-                : 'bg-slate-950/90 border-slate-700 text-slate-200 hover:text-white hover:border-slate-500'
-                }`}
-              title="Zoom In (Map)"
-              aria-label="Zoom In"
-            >
-              +
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic(15);
-                mapInstanceRef.current?.zoomOut();
-              }}
-              className={`w-11 h-11 rounded-2xl backdrop-blur-md border shadow-xl flex items-center justify-center cursor-pointer transition-all active:scale-90 text-xl font-black ${isLight
-                ? 'bg-white/95 border-slate-300 text-slate-800 hover:bg-slate-100 hover:border-slate-400'
-                : 'bg-slate-950/90 border-slate-700 text-slate-200 hover:text-white hover:border-slate-500'
-                }`}
-              title="Zoom Out (Map)"
-              aria-label="Zoom Out"
-            >
-              −
-            </button>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              triggerHaptic(20);
-              const next: MapLayerType =
-                mapLayer === 'dark' ? 'streets' : mapLayer === 'streets' ? 'sunlight' : mapLayer === 'sunlight' ? 'satellite' : 'dark';
-              setMapLayer(next);
-              onChangeMapLayer?.(next);
-            }}
-            className={`w-12 h-12 min-w-[48px] min-h-[48px] rounded-2xl backdrop-blur-md border shadow-xl flex items-center justify-center cursor-pointer transition-all active:scale-90 ${isLight
-              ? 'bg-white/95 border-slate-300 text-cyan-700 hover:bg-slate-100 hover:border-slate-400'
-              : 'bg-slate-950/90 border-slate-700 text-cyan-400 hover:text-white hover:border-slate-500'
-              }`}
-            title={`Map Style: ${mapLayer.toUpperCase()} • Tap to cycle Dark / Streets / Sunlight / Satellite`}
-            aria-label={`Cycle map style (currently ${mapLayer})`}
-          >
-            <Layers className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Google Maps-style Compass / Heading Follow Mode Toggle */}
-        <button
-          type="button"
-          onClick={handleToggleOrientation}
-          className={`w-12 h-12 min-w-[48px] min-h-[48px] rounded-full backdrop-blur-md border shadow-2xl flex flex-col items-center justify-center cursor-pointer transition-all active:scale-90 ${orientationMode === 'course'
-            ? isLight
-              ? 'bg-cyan-50/95 border-cyan-500 text-cyan-700 ring-2 ring-cyan-400/40'
-              : 'bg-slate-950/95 border-cyan-400 text-cyan-300 ring-2 ring-cyan-400/30'
-            : isLight
-              ? 'bg-white/95 border-slate-300 text-slate-600 hover:border-slate-400'
-              : 'bg-slate-950/90 border-slate-700 text-slate-400 hover:border-slate-500'
-            }`}
-          title={orientationMode === 'course' ? 'Course-Up (Map rotates with bike) • Tap for North-Up' : 'North-Up • Tap for Course-Up (Direction Follow)'}
-          aria-label="Toggle Map Orientation"
-        >
-          <div
-            style={{
-              transform: `rotate(${orientationMode === 'course' && effectiveCourseHeading !== null ? -effectiveCourseHeading : 0}deg)`,
-              transition: 'transform 0.25s ease'
-            }}
-            className="flex flex-col items-center justify-center pointer-events-none"
-          >
-            {/* Red North Needle */}
-            <div className="w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-b-[9px] border-b-rose-500" />
-            {/* Silver South Needle */}
-            <div className="w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-t-[9px] border-t-slate-400" />
-          </div>
-          <span className={`text-[8px] font-black tracking-tighter mt-0.5 leading-none ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-            {orientationMode === 'course' ? 'HDG' : 'N'}
-          </span>
-        </button>
-
-        {/* Recenter FAB (Single Google Maps location button) */}
-        <button
-          onClick={handleRecenterMe}
-          className={`w-12 h-12 min-w-[48px] min-h-[48px] rounded-full backdrop-blur-md border shadow-2xl flex items-center justify-center cursor-pointer transition-all active:scale-90 relative ${selectedRiderId === 'me'
-            ? 'bg-cyan-500 border-cyan-300 text-slate-950 shadow-cyan-500/40 ring-2 ring-cyan-400/50'
-            : isLight
-              ? 'bg-white/95 border-slate-300 text-cyan-600 hover:bg-cyan-50 hover:border-cyan-500'
-              : 'bg-slate-950/90 border-slate-700 text-cyan-400 hover:bg-slate-900 hover:border-cyan-400'
-            }`}
-          title="Recenter on My Location (GPS)"
-          aria-label="Recenter Map"
-        >
-          <Crosshair className={`w-5 h-5 ${selectedRiderId === 'me' ? 'stroke-[2.6]' : 'stroke-[2.2]'}`} />
-          {selectedRiderId !== 'me' && (
-            <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
-          )}
-        </button>
-      </div>
+        onToggleOrientation={handleToggleOrientation}
+        onRecenterMe={handleRecenterMe}
+      />
 
       {/* ─────────────────────────────────────────────────────────────
           FOCUSED RIDER BOTTOM ACTION CARD
       ───────────────────────────────────────────────────────────── */}
       {isOnRadar && selectedMember && selectedMember.riderId !== 'me' && (
-        <div
-          style={{
-            bottom: 'max(4.8rem, calc(var(--safe-bottom, 0px) + 4.5rem))',
-            left: 'max(0.6rem, var(--safe-left, 0px))',
-            right: 'max(4.5rem, calc(var(--safe-right, 0px) + 4.25rem))',
-          }}
-          className="absolute z-40 pointer-events-none flex justify-center animate-in slide-in-from-bottom-2 duration-150"
-        >
-          <div className={`pointer-events-auto w-full max-w-md p-3 sm:p-3.5 rounded-2xl backdrop-blur-xl border shadow-2xl space-y-2.5 font-sans ${isLight ? 'bg-white/98 border-slate-300 text-slate-900' : 'bg-slate-950/98 border-cyan-500/40 text-white'
-            }`}>
-            <div className={`flex items-center justify-between pb-1.5 border-b ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
-              <div className="flex items-center gap-2 min-w-0">
-                <span
-                  className="w-3 h-3 rounded-full shrink-0"
-                  style={{ backgroundColor: selectedMember.color || '#00f0ff' }}
-                />
-                <div className="truncate">
-                  <div className={`font-bold text-xs truncate flex items-center gap-1.5 ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                    <span>{selectedMember.name}</span>
-                    {selectedMember.bikeModel && (
-                      <span className={`text-[10px] font-normal ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>({selectedMember.bikeModel})</span>
-                    )}
-                    {(selectedMember.isHost || selectedMember.riderId === leaderId) && (
-                      <span className={`px-1.5 py-0.5 rounded border text-[9px] font-black inline-flex items-center gap-1 ${isLight ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-amber-500/20 text-amber-400 border-amber-500/40'
-                        }`}>
-                        <Crown className="w-2.5 h-2.5" /> LEAD
-                      </span>
-                    )}
-                    {trailedRiderId === selectedMember.riderId && (
-                      <span className={`px-1.5 py-0.5 rounded border text-[9px] font-black animate-pulse inline-flex items-center gap-1 ${isLight ? 'bg-cyan-50 text-cyan-800 border-cyan-300' : 'bg-cyan-500/20 text-cyan-400 border-cyan-500/40'
-                        }`}>
-                        <Compass className="w-2.5 h-2.5" /> TRAILING
-                      </span>
-                    )}
-                  </div>
-                  <div className={`text-[10px] flex items-center gap-2 telemetry-num ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                    <span>
-                      {selectedMember.isOnline
-                        ? (selectedMember.location?.speedKmh && selectedMember.location.speedKmh >= 2.5
-                          ? `Cruising at ${formatSpeed(selectedMember.location.speedKmh)}`
-                          : 'Stopped')
-                        : 'Offline'}
-                    </span>
-                    {selectedMember.location?.batteryPct !== undefined && (
-                      <span className="inline-flex items-center gap-0.5">
-                        <Battery className="w-3 h-3" /> {selectedMember.location.batteryPct}%
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <div className="text-right telemetry-num">
-                  <div className={`font-black text-xs ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`}>
-                    {formatDistance(selectedMember.distanceFromMeMeters)}
-                  </div>
-                  <div className="text-[9px] text-slate-500">Separation</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedRiderId('me')}
-                  className={`p-1 rounded-lg cursor-pointer ml-1 ${isLight ? 'text-slate-500 hover:text-slate-900' : 'text-slate-400 hover:text-white'
-                    }`}
-                  title="Close card"
-                  aria-label="Close rider card"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="flex items-center gap-2 pt-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(25);
-                  if (trailedRiderId === selectedMember.riderId) {
-                    onTrailRider?.(null);
-                    speakAlert(`Stopped trailing ${selectedMember.name}`);
-                  } else {
-                    onTrailRider?.(selectedMember.riderId);
-                    speakAlert(`Now trailing ${selectedMember.name}`);
-                  }
-                }}
-                className={`flex-1 py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 shadow-md ${trailedRiderId === selectedMember.riderId
-                  ? 'bg-amber-500 text-slate-950 font-black shadow-amber-500/30'
-                  : 'bg-cyan-600 hover:bg-cyan-500 text-slate-950'
-                  }`}
-              >
-                {trailedRiderId === selectedMember.riderId ? (
-                  <><X className="w-3.5 h-3.5" /> Stop Trailing</>
-                ) : (
-                  <><Compass className="w-3.5 h-3.5" /> Trail Rider</>
-                )}
-              </button>
-
-              {!(selectedMember.isHost || selectedMember.riderId === leaderId) && onSetSquadLeader && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic(30);
-                    onSetSquadLeader(selectedMember.riderId, selectedMember.name);
-                  }}
-                  className={`py-2 px-3 rounded-xl border font-bold text-xs flex items-center gap-1 cursor-pointer transition-all active:scale-95 ${isLight
-                    ? 'bg-slate-100 hover:bg-amber-50 border-slate-300 hover:border-amber-400 text-slate-700 hover:text-amber-800'
-                    : 'bg-slate-800 hover:bg-amber-950/60 border-slate-700 hover:border-amber-500/50 text-slate-200 hover:text-amber-300'
-                    }`}
-                  title="Make this rider the squad leader"
-                >
-                  <Crown className="w-3.5 h-3.5" /> Make Lead
-                </button>
-              )}
-
-              {selectedMember.location && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic(30);
-                    openGoogleMapsNavigation(selectedMember.location!.lat, selectedMember.location!.lon, selectedMember.name);
-                  }}
-                  className={`p-2 rounded-xl border font-bold text-xs flex items-center justify-center cursor-pointer transition-all active:scale-95 ${isLight
-                    ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700 hover:text-slate-900'
-                    : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200 hover:text-white'
-                    }`}
-                  title="Navigate directly to rider in Google Maps"
-                  aria-label="Navigate directly to rider in Google Maps"
-                >
-                  <Navigation className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+        <FocusedRiderCard
+          isLight={isLight}
+          member={selectedMember}
+          leaderId={leaderId}
+          trailedRiderId={trailedRiderId}
+          onClose={() => setSelectedRiderId('me')}
+          onTrailRider={onTrailRider}
+          onSetSquadLeader={onSetSquadLeader}
+        />
       )}
 
     </div>

@@ -5,6 +5,7 @@ import {
   encodeMqttRemainingLength,
   encodeMqttConnectPacket,
   decodeMqttFrames,
+  SimpleMqttClient,
 } from '../src/utils/mqttClient.ts';
 import {
   deriveRoomCryptoContext,
@@ -126,4 +127,81 @@ test('crewCrypto derives deterministic private room contexts and rejects tampere
   // Tampered ciphertext byte fails GCM auth tag check
   const tampered = { ...envelope, ct: envelope.ct.slice(0, -2) + (envelope.ct.endsWith('AA') ? 'BB' : 'AA') };
   assert.equal(await decryptCrewPayload(ctxA1.secret, ctxA1.roomHash, tampered), null);
+});
+
+test('SimpleMqttClient recovers cleanly when WebSocket stalls in CONNECTING state', async t => {
+  const origWebSocket = (globalThis as any).WebSocket;
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+
+  const sockets: any[] = [];
+  class MockWebSocket {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSING = 2;
+    static CLOSED = 3;
+    readyState = MockWebSocket.CONNECTING;
+    binaryType = 'blob';
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: any) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    closedCount = 0;
+    url: string;
+    constructor(url: string) {
+      this.url = url;
+      sockets.push(this);
+    }
+    close() {
+      this.closedCount++;
+      this.readyState = MockWebSocket.CLOSED;
+      // Simulate delayed browser async onclose after our timeout already reset this.ws
+      this.onclose?.();
+    }
+    send() {}
+  }
+
+  const scheduled: Array<{ fn: () => void; ms: number; cleared: boolean }> = [];
+  let nextTimerId = 1;
+  (globalThis as any).WebSocket = MockWebSocket;
+  (globalThis as any).setTimeout = (fn: () => void, ms: number) => {
+    const entry = { fn, ms, cleared: false };
+    scheduled.push(entry);
+    return nextTimerId++ as any;
+  };
+  (globalThis as any).clearTimeout = (id: any) => {
+    const idx = Number(id) - 1;
+    if (scheduled[idx]) scheduled[idx].cleared = true;
+  };
+
+  t.after(() => {
+    (globalThis as any).WebSocket = origWebSocket;
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+  });
+
+  const statuses: string[] = [];
+  const client = new SimpleMqttClient({
+    clientId: 'tl_test_session',
+    brokerUrls: ['wss://broker-a.example/mqtt', 'wss://broker-b.example/mqtt'],
+    onStatusChange: status => statuses.push(status),
+  });
+
+  client.connect();
+  assert.equal(sockets.length, 1);
+  // Connecting timeout (8000ms) must be scheduled even before onopen fires
+  const connectTimeout = scheduled.find(s => s.ms === 8000 && !s.cleared);
+  assert.ok(connectTimeout, 'Expected connect timeout while socket stays in CONNECTING');
+
+  connectTimeout!.fn();
+  assert.equal(sockets[0].closedCount, 1);
+  assert.ok(statuses.includes('disconnected'));
+
+  // Reconnect timer should be scheduled once and open a fresh socket
+  const reconnectTimer = scheduled.find(s => !s.cleared && s.ms >= 1000 && s.ms < 8000);
+  assert.ok(reconnectTimer, 'Expected single reconnect timer after stalled CONNECTING close');
+  reconnectTimer!.fn();
+  assert.equal(sockets.length, 2);
+
+  client.destroy();
 });

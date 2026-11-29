@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { RideAnalysis, AppTheme } from '../types';
-import { formatDurationSummary } from '../utils/units';
+import { formatDurationSummary, formatSafeDate } from '../utils/units';
 import { getRiderProfile } from '../utils/riderProfile';
 import { X, Download, Share2, Sparkles } from 'lucide-react';
 
@@ -165,14 +165,17 @@ export const RideStoryModal: React.FC<RideStoryModalProps> = ({
 
     // Date & Time subtitle placed safely below the title
     const startPoint = analysis.points[0];
-    const dateFormatted = startPoint?.time
-      ? new Date(startPoint.time).toLocaleDateString('en-US', {
-          weekday: 'short',
-          month: 'short',
-          day: 'numeric',
-          year: 'numeric',
-        })
-      : new Date().toLocaleDateString();
+    const dateFormatted = formatSafeDate(
+      startPoint?.time,
+      'en-US',
+      {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      },
+      new Date().toLocaleDateString()
+    );
 
     const dateY = titleY + 4;
     ctx.fillStyle = '#94a3b8';

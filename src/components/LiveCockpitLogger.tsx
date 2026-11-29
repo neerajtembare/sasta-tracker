@@ -6,6 +6,7 @@ import {
   convertElevation,
   readMigratedStorageKey,
   writeMigratedStorageKey,
+  formatTimerClock,
 } from '../utils/units';
 import { useGPS, GPSState, GPSControls } from '../hooks/useGPS';
 import { exportPointsToGPX, downloadFile } from '../utils/gpxExporter';
@@ -67,7 +68,6 @@ interface LiveCockpitLoggerProps {
   activeRoute?: RideAnalysis | null;
   onClearActiveRoute?: () => void;
   onOpenGoogleMapsImport?: () => void;
-  onOpenSettings?: () => void;
 }
 
 export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
@@ -137,7 +137,7 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
     triggerHaptic(40);
     setIsCleanHud(prev => {
       const next = !prev;
-      writeMigratedStorageKey('throttlelog_clean_hud', String(next), 'sasta_clean_hud');
+      writeMigratedStorageKey({ key: 'throttlelog_clean_hud', value: String(next), legacyKey: 'sasta_clean_hud' });
       return next;
     });
   };
@@ -250,14 +250,6 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
     setShortRideWarning(null);
     controls.handleResumeSession();
     _externalSetIsRecording(true);
-  };
-
-  const formatSec = (totalSeconds: number) => {
-    const m = Math.floor(totalSeconds / 60);
-    const s = totalSeconds % 60;
-    const h = Math.floor(m / 60);
-    if (h > 0) return `${h}:${(m % 60).toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
   const cardBg = isSunlightMode
@@ -607,7 +599,7 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
                   <div className={`font-black text-base sm:text-xl landscape:text-base mt-0.5 flex items-center justify-center gap-1 ${
                     isSunlightMode ? 'text-emerald-300' : isLight ? 'text-emerald-700' : 'text-emerald-400'
                   }`}>
-                    <span>{formatSec(gps.elapsedSeconds)}</span>
+                    <span>{formatTimerClock(gps.elapsedSeconds)}</span>
                     {gps.stoppedSeconds > 0 && <Pause className={`w-3 h-3 ${isLight ? 'text-amber-700' : 'text-amber-400'}`} />}
                   </div>
                 </div>
@@ -823,7 +815,7 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
               </div>
               <div>
                 <span className={`block text-[10px] font-sans ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>TIME</span>
-                <strong className={`text-base ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>{formatSec(gps.elapsedSeconds)}</strong>
+                <strong className={`text-base ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>{formatTimerClock(gps.elapsedSeconds)}</strong>
               </div>
               <div>
                 <span className={`block text-[10px] font-sans ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>GPS POINTS</span>

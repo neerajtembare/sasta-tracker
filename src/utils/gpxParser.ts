@@ -1,4 +1,5 @@
 import { TrackPoint, Segment, PitStop, SpeedTrap, RideAnalysis, RideSplit } from '../types';
+import { getSafeElapsedSeconds, parseSafeTimestampMs } from './units';
 
 export function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371000; // Earth radius in meters
@@ -22,15 +23,10 @@ export function calculateForwardBearing(lat1: number, lon1: number, lat2: number
   return (brng + 360) % 360;
 }
 
-/**
- * Industry-standard Hysteresis Elevation Filter (2.5m deadband) with 3-point smoothing.
- * Prevents small vertical GPS jitter from inflating flat highway rides with hundreds of meters of fake gain.
- */
-export function calculateHysteresisElevation(
-  elevations: (number | null)[],
-  thresholdM: number = 2.5
+function accumulateRunHysteresis(
+  validElevs: number[],
+  thresholdM: number
 ): { gain: number; loss: number } {
-  const validElevs: number[] = elevations.filter((e): e is number => e !== null && !isNaN(e));
   if (validElevs.length < 2) return { gain: 0, loss: 0 };
 
   // 3-point running weighted smoothing to filter out 1-second spike outliers
@@ -88,7 +84,40 @@ export function calculateHysteresisElevation(
     loss += peak - valley;
   }
 
-  return { gain: Math.round(gain), loss: Math.round(loss) };
+  return { gain, loss };
+}
+
+/**
+ * Industry-standard Hysteresis Elevation Filter (2.5m deadband) with 3-point smoothing.
+ * Preserves null/NaN elevation gaps as run boundaries so missing barometer/DEM data never
+ * fabricates artificial elevation jumps between disconnected valid stretches.
+ */
+export function calculateHysteresisElevation(
+  elevations: (number | null)[],
+  thresholdM: number = 2.5
+): { gain: number; loss: number } {
+  let totalGain = 0;
+  let totalLoss = 0;
+  let currentRun: number[] = [];
+
+  for (const ele of elevations) {
+    if (ele !== null && Number.isFinite(ele)) {
+      currentRun.push(ele);
+    } else if (currentRun.length > 0) {
+      const { gain, loss } = accumulateRunHysteresis(currentRun, thresholdM);
+      totalGain += gain;
+      totalLoss += loss;
+      currentRun = [];
+    }
+  }
+
+  if (currentRun.length > 0) {
+    const { gain, loss } = accumulateRunHysteresis(currentRun, thresholdM);
+    totalGain += gain;
+    totalLoss += loss;
+  }
+
+  return { gain: Math.round(totalGain), loss: Math.round(totalLoss) };
 }
 export function parseGPX(xmlText: string, minStopSeconds: number = 300): RideAnalysis {
   if (!xmlText || typeof xmlText !== 'string' || xmlText.trim().length === 0) {
@@ -193,10 +222,7 @@ export function parseGPX(xmlText: string, minStopSeconds: number = 300): RideAna
         const prev = segPoints[segPoints.length - 1];
         const stepDistM = haversineDistance(prev.lat, prev.lon, lat, lon);
 
-        let dt = 0;
-        if (time && prev.time) {
-          dt = Math.max(0, (new Date(time).getTime() - new Date(prev.time).getTime()) / 1000);
-        }
+        const dt = getSafeElapsedSeconds(prev.time, time) ?? 0;
 
         if (speedMs === null || isNaN(speedMs)) {
           speedMs = dt > 0 ? stepDistM / dt : 0;
@@ -278,10 +304,7 @@ export function parseGPX(xmlText: string, minStopSeconds: number = 300): RideAna
         if (allPoints.length > 0) {
           const prevGlobal = allPoints[allPoints.length - 1];
           const bridgeDistM = haversineDistance(prevGlobal.lat, prevGlobal.lon, lat, lon);
-          const bridgeDtSec =
-            time && prevGlobal.time
-              ? Math.max(0, (new Date(time).getTime() - new Date(prevGlobal.time).getTime()) / 1000)
-              : 0;
+          const bridgeDtSec = getSafeElapsedSeconds(prevGlobal.time, time) ?? 0;
           if (bridgeDistM <= 500 && bridgeDtSec <= 120) {
             cumulativeDistMeters += bridgeDistM;
           }
@@ -312,11 +335,7 @@ export function parseGPX(xmlText: string, minStopSeconds: number = 300): RideAna
     if (segPoints.length > 0) {
       const segStartTime = segPoints[0].time;
       const segEndTime = segPoints[segPoints.length - 1].time;
-      const segStart = segStartTime ? new Date(segStartTime).getTime() : 0;
-      const segEnd = segEndTime ? new Date(segEndTime).getTime() : 0;
-      const segDuration = segStart && segEnd && !isNaN(segStart) && !isNaN(segEnd)
-        ? Math.max(0, (segEnd - segStart) / 1000)
-        : 0;
+      const segDuration = getSafeElapsedSeconds(segStartTime, segEndTime) ?? 0;
       const speeds = segPoints.map(p => p.speedKmh);
       const rawAvgSpeed = segDuration > 0 ? (segDistM / segDuration) * 3.6 : 0;
       const { gain: segElevGain, loss: segElevLoss } = calculateHysteresisElevation(
@@ -367,11 +386,7 @@ export function parseGPX(xmlText: string, minStopSeconds: number = 300): RideAna
   const totalDistanceKm = cumulativeDistMeters / 1000;
   const startTime = allPoints[0].time;
   const endTime = allPoints[allPoints.length - 1].time;
-  const startTs = startTime ? new Date(startTime).getTime() : 0;
-  const endTs = endTime ? new Date(endTime).getTime() : 0;
-  const totalDurationSeconds = startTs && endTs && !isNaN(startTs) && !isNaN(endTs)
-    ? Math.max(0, (endTs - startTs) / 1000)
-    : 0;
+  const totalDurationSeconds = getSafeElapsedSeconds(startTime, endTime) ?? 0;
 
   const movingTimeSeconds = segments.reduce((sum, s) => sum + s.movingTimeSeconds, 0);
   const stoppedTimeSeconds = Math.max(0, totalDurationSeconds - movingTimeSeconds);
@@ -417,20 +432,18 @@ export function parseGPX(xmlText: string, minStopSeconds: number = 300): RideAna
   for (let i = 1; i < allPoints.length; i++) {
     const prev = allPoints[i - 1];
     const curr = allPoints[i];
-    if (prev.time && curr.time) {
-      const gapSec = (new Date(curr.time).getTime() - new Date(prev.time).getTime()) / 1000;
-      if (gapSec >= minStopSeconds) {
-        rawStops.push({
-          startTime: prev.time,
-          durationSeconds: gapSec,
-          lat: prev.lat,
-          lon: prev.lon,
-          ele: prev.ele,
-          segmentIndex: prev.segmentIndex,
-          distanceKm: prev.distanceFromStartKm,
-          isCluster: false,
-        });
-      }
+    const gapSec = getSafeElapsedSeconds(prev.time, curr.time);
+    if (gapSec !== null && gapSec >= minStopSeconds) {
+      rawStops.push({
+        startTime: prev.time,
+        durationSeconds: gapSec,
+        lat: prev.lat,
+        lon: prev.lon,
+        ele: prev.ele,
+        segmentIndex: prev.segmentIndex,
+        distanceKm: prev.distanceFromStartKm,
+        isCluster: false,
+      });
     }
   }
 
@@ -444,27 +457,25 @@ export function parseGPX(xmlText: string, minStopSeconds: number = 300): RideAna
     if (startIdx < 0 || endIdx <= startIdx) return;
     const pStart = allPoints[startIdx];
     const pEnd = allPoints[endIdx];
-    if (pStart.time && pEnd.time) {
-      const duration = (new Date(pEnd.time).getTime() - new Date(pStart.time).getTime()) / 1000;
-      if (duration >= minStopSeconds) {
-        let sumLat = 0;
-        let sumLon = 0;
-        const count = endIdx - startIdx + 1;
-        for (let c = startIdx; c <= endIdx; c++) {
-          sumLat += allPoints[c].lat;
-          sumLon += allPoints[c].lon;
-        }
-        rawStops.push({
-          startTime: pStart.time,
-          durationSeconds: duration,
-          lat: sumLat / count,
-          lon: sumLon / count,
-          ele: pStart.ele,
-          segmentIndex: pStart.segmentIndex,
-          distanceKm: pStart.distanceFromStartKm,
-          isCluster: true,
-        });
+    const duration = getSafeElapsedSeconds(pStart.time, pEnd.time);
+    if (duration !== null && duration >= minStopSeconds) {
+      let sumLat = 0;
+      let sumLon = 0;
+      const count = endIdx - startIdx + 1;
+      for (let c = startIdx; c <= endIdx; c++) {
+        sumLat += allPoints[c].lat;
+        sumLon += allPoints[c].lon;
       }
+      rawStops.push({
+        startTime: pStart.time,
+        durationSeconds: duration,
+        lat: sumLat / count,
+        lon: sumLon / count,
+        ele: pStart.ele,
+        segmentIndex: pStart.segmentIndex,
+        distanceKm: pStart.distanceFromStartKm,
+        isCluster: true,
+      });
     }
   };
 
@@ -533,17 +544,15 @@ export function parseGPX(xmlText: string, minStopSeconds: number = 300): RideAna
       label = 'Highpoint Stop';
     }
 
-    let stopEndTime: string | null = null;
-    if (stop.startTime) {
-      try {
-        const startMillis = new Date(stop.startTime).getTime();
-        if (!isNaN(startMillis)) {
-          stopEndTime = new Date(startMillis + stop.durationSeconds * 1000).toISOString();
-        }
-      } catch {
-        // ignore invalid date strings gracefully
-      }
-    }
+    const startMillis = parseSafeTimestampMs(stop.startTime);
+    const endMillis =
+      startMillis !== null && Number.isFinite(stop.durationSeconds)
+        ? startMillis + stop.durationSeconds * 1000
+        : null;
+    const stopEndTime =
+      endMillis !== null && Math.abs(endMillis) <= 8.64e15
+        ? new Date(endMillis).toISOString()
+        : null;
 
     return {
       id: `stop-${idx + 1}`,
@@ -643,13 +652,27 @@ export function parseGPX(xmlText: string, minStopSeconds: number = 300): RideAna
 
   combinedPitStops.sort((a, b) => a.distanceKm - b.distanceKm);
 
-  // Detect Peak Speed Zones (Clean rank without P1/P4 nomenclature)
-  const sortedPoints = [...allPoints]
-    .filter(p => p.speedKmh > 20)
-    .sort((a, b) => b.speedKmh - a.speedKmh);
+  // Detect Peak Speed Zones, filtering isolated 1-point GPS multipath spikes
+  const speedCandidates = allPoints
+    .map((pt, idx) => ({ pt, idx }))
+    .filter(({ pt, idx }) => {
+      if (pt.speedKmh <= 20) return false;
+      if (idx > 0 && idx < allPoints.length - 1) {
+        const prev = allPoints[idx - 1];
+        const next = allPoints[idx + 1];
+        if (prev.segmentIndex === pt.segmentIndex && next.segmentIndex === pt.segmentIndex) {
+          const maxNeighbor = Math.max(prev.speedKmh, next.speedKmh);
+          if (maxNeighbor < pt.speedKmh * 0.55 && pt.speedKmh - maxNeighbor > 35) {
+            return false;
+          }
+        }
+      }
+      return true;
+    })
+    .sort((a, b) => b.pt.speedKmh - a.pt.speedKmh);
 
   const speedTraps: SpeedTrap[] = [];
-  for (const pt of sortedPoints) {
+  for (const { pt } of speedCandidates) {
     if (speedTraps.length >= 5) break;
     // ensure at least 1.5km spacing between speed peaks
     const tooClose = speedTraps.some(
@@ -670,41 +693,44 @@ export function parseGPX(xmlText: string, minStopSeconds: number = 300): RideAna
     }
   }
 
-  // Generate Strava-style distance splits (e.g. 25km intervals, or 10km if route < 60km)
+  // Generate Strava-style distance splits in a single O(N) pass (e.g. 25km intervals, or 10km if < 60km)
   const splitIntervalKm = totalDistanceKm > 60 ? 25 : 10;
   const splits: RideSplit[] = [];
   let splitStartKm = 0;
   let splitNum = 1;
+  let splitCursorStart = 0;
 
   while (splitStartKm < totalDistanceKm) {
     const splitEndKm = Math.min(totalDistanceKm, splitStartKm + splitIntervalKm);
-    const splitPts = allPoints.filter(
-      p => p.distanceFromStartKm >= splitStartKm && p.distanceFromStartKm <= splitEndKm
-    );
+    while (splitCursorStart < allPoints.length && allPoints[splitCursorStart].distanceFromStartKm < splitStartKm) {
+      splitCursorStart++;
+    }
+    let splitCursorEnd = splitCursorStart;
+    while (splitCursorEnd < allPoints.length && allPoints[splitCursorEnd].distanceFromStartKm <= splitEndKm) {
+      splitCursorEnd++;
+    }
 
-    if (splitPts.length >= 2) {
+    if (splitCursorEnd - splitCursorStart >= 2) {
       let splitMovingSec = 0;
       let splitMovingDistKm = 0;
-      const eleValues: Array<number | null> = [splitPts[0].ele];
-      for (let s = 1; s < splitPts.length; s++) {
-        const p1 = splitPts[s - 1];
-        const p2 = splitPts[s];
+      const eleValues: Array<number | null> = [allPoints[splitCursorStart].ele];
+      for (let s = splitCursorStart + 1; s < splitCursorEnd; s++) {
+        const p1 = allPoints[s - 1];
+        const p2 = allPoints[s];
         eleValues.push(p2.ele);
         if (p1.segmentIndex === p2.segmentIndex) {
           const segKm = Math.max(0, p2.distanceFromStartKm - p1.distanceFromStartKm);
-          if (p1.time && p2.time) {
-            const dt = Math.max(0, (new Date(p2.time).getTime() - new Date(p1.time).getTime()) / 1000);
-            if (p2.speedKmh > 2.5 && dt <= 300) {
-              splitMovingSec += dt;
-              splitMovingDistKm += segKm;
-            }
+          const dt = getSafeElapsedSeconds(p1.time, p2.time);
+          if (dt !== null && p2.speedKmh > 2.5 && dt <= 300) {
+            splitMovingSec += dt;
+            splitMovingDistKm += segKm;
           }
         }
       }
       const { gain: splitGainM } = calculateHysteresisElevation(eleValues, 2.5);
       const actualDistKm = Math.max(
         0,
-        splitPts[splitPts.length - 1].distanceFromStartKm - splitPts[0].distanceFromStartKm
+        allPoints[splitCursorEnd - 1].distanceFromStartKm - allPoints[splitCursorStart].distanceFromStartKm
       );
       const dist = actualDistKm > 0 ? actualDistKm : (splitEndKm - splitStartKm);
       const speedDistKm = splitMovingDistKm > 0 ? splitMovingDistKm : dist;

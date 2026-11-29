@@ -87,12 +87,20 @@ export async function generateRoadRoute(
   try {
     const coordParam = allStops.map(s => `${s.lon},${s.lat}`).join(';');
     const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${coordParam}?overview=full&geometries=geojson&steps=true`;
-    
-    const resp = await fetch(osrmUrl, {
-      headers: {
-        'Accept': 'application/json',
-      },
-    });
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 10000) : null;
+    let resp: Response;
+    try {
+      resp = await fetch(osrmUrl, {
+        headers: {
+          'Accept': 'application/json',
+        },
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+    }
 
     if (resp.ok) {
       const data = await resp.json();

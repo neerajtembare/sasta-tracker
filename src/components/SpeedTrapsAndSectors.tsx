@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { RideAnalysis, PitStop, AppTheme, UnitSystem } from '../types';
-import { formatDurationSummary } from '../utils/units';
+import { formatCompactDuration, formatSafeTime } from '../utils/units';
 import { 
   Zap, 
   Download, 
@@ -27,12 +27,6 @@ export const SpeedTrapsAndSectors: React.FC<SpeedTrapsAndSectorsProps> = ({
 }) => {
   const isLight = theme === 'light';
   const [columnMode, setColumnMode] = useState<'sections' | 'splits'>('splits');
-
-  const formatSec = (sec: number) => {
-    if (!sec || isNaN(sec)) return '—';
-    if (sec < 60) return `${Math.round(sec)}s`;
-    return formatDurationSummary(sec);
-  };
 
   const handleExportGPX = () => {
     const gpxStr = exportAnalysisToGPX(analysis);
@@ -99,7 +93,7 @@ export const SpeedTrapsAndSectors: React.FC<SpeedTrapsAndSectorsProps> = ({
                           </span>
                         </div>
                         <div className={`text-[10px] font-sans ${subText}`}>
-                          {trap.distanceKm.toFixed(1)} km mark • {trap.time ? new Date(trap.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Track'}
+                          {trap.distanceKm.toFixed(1)} km mark • {formatSafeTime(trap.time, { hour: '2-digit', minute: '2-digit' }, 'Track')}
                         </div>
                       </div>
                     </div>
@@ -180,7 +174,7 @@ export const SpeedTrapsAndSectors: React.FC<SpeedTrapsAndSectorsProps> = ({
                         {split.label}
                       </div>
                       <div className={`text-[10px] font-sans ${subText}`}>
-                        {formatSec(split.movingTimeSeconds)} moving
+                        {formatCompactDuration(split.movingTimeSeconds)} moving
                       </div>
                     </div>
                   </div>

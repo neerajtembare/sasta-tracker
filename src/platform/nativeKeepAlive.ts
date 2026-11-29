@@ -60,7 +60,7 @@ interface ThrottleLogNativePlugin {
   pickLocalVaultBackup(): Promise<{ payload: string | null; cancelled: boolean }>;
   getNetworkState(): Promise<NativeNetworkState>;
   setShowWhenLocked(options: { enabled: boolean }): Promise<void>;
-  adjustMediaVolumeStep(options: { raise: boolean }): Promise<{ applied: boolean; currentVolume?: number; maxVolume?: number }>;
+  adjustMediaVolumeStep(options: { raise: boolean; steps?: number }): Promise<{ applied: boolean; deltaApplied?: number; currentVolume?: number; maxVolume?: number }>;
   getPendingAutomationAction(): Promise<{ action: string | null }>;
   addListener(
     eventName:
@@ -671,13 +671,15 @@ export async function setNativeShowWhenLocked(enabled: boolean): Promise<void> {
   }
 }
 
-export async function adjustNativeMediaVolumeStep(raise: boolean): Promise<boolean> {
-  if (!Capacitor.isNativePlatform()) return false;
+export async function adjustNativeMediaVolumeStep(raise: boolean, steps: number = 1): Promise<number> {
+  if (!Capacitor.isNativePlatform()) return 0;
   try {
-    const res = await NativeBridge.adjustMediaVolumeStep({ raise });
-    return !!res?.applied;
+    const safeSteps = Math.max(1, Math.min(10, Math.round(steps)));
+    const res = await NativeBridge.adjustMediaVolumeStep({ raise, steps: safeSteps });
+    if (typeof res?.deltaApplied === 'number') return res.deltaApplied;
+    return res?.applied ? 1 : 0;
   } catch {
-    return false;
+    return 0;
   }
 }
 

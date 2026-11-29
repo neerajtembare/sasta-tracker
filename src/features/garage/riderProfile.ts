@@ -27,10 +27,17 @@ export function getVoiceCalloutsEnabled(): boolean {
   return true;
 }
 
+function triggerVaultSyncDeferred(): void {
+  if (typeof window !== 'undefined') {
+    import('./persistentVault').then(m => m.schedulePersistentVaultSync()).catch(() => {});
+  }
+}
+
 export function setVoiceCalloutsEnabledPref(enabled: boolean): void {
   if (typeof localStorage === 'undefined') return;
   try {
     localStorage.setItem(KEY_VOICE_FEEDBACK_V1, String(enabled));
+    triggerVaultSyncDeferred();
   } catch {}
 }
 
@@ -47,6 +54,7 @@ export function setStopIntentEnabledPref(enabled: boolean): void {
   if (typeof localStorage === 'undefined') return;
   try {
     localStorage.setItem(KEY_STOP_INTENT_V1, String(enabled));
+    triggerVaultSyncDeferred();
   } catch {}
 }
 
@@ -64,6 +72,7 @@ export function setBackgroundTrackingMode(mode: BackgroundTrackingMode): void {
   if (typeof localStorage === 'undefined') return;
   try {
     localStorage.setItem(KEY_BACKGROUND_MODE, mode);
+    triggerVaultSyncDeferred();
   } catch {}
 }
 
@@ -80,6 +89,7 @@ export function markPermissionsSetupCompleted(): void {
   if (typeof localStorage === 'undefined') return;
   try {
     localStorage.setItem(KEY_PERMISSIONS_COMPLETED, 'true');
+    triggerVaultSyncDeferred();
   } catch {}
 }
 

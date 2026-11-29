@@ -42,7 +42,7 @@ import {
 } from './platform/nativeKeepAlive';
 import { getShowOverLockScreenPref, getHardwareAutoTriggerPref } from './platform/speedVolume';
 import { saveRideToGarage, updateGarageRide } from './features/garage/storage';
-import { restorePersistentVaultOnBoot } from './features/garage/persistentVault';
+import { restorePersistentVaultOnBoot, schedulePersistentVaultSync } from './features/garage/persistentVault';
 import { runConvoyWatchdog, triggerConvoyRollCall, resetConvoyWatchdog } from './features/crew/convoyWatchdog';
 import { RideAnalysis, PitStop, TrackPoint, AppTheme, UnitSystem } from './shared/types';
 import { AlertTriangle, X } from 'lucide-react';
@@ -133,6 +133,7 @@ export default function App() {
         value: next,
         legacyKey: 'sasta_theme',
       });
+      schedulePersistentVaultSync();
       return next;
     });
   };
@@ -340,6 +341,8 @@ export default function App() {
 
   const triggerSosRef = useRef(groupRide.triggerSos);
   triggerSosRef.current = groupRide.triggerSos;
+  const updateRiderNameRef = useRef(groupRide.updateRiderName);
+  updateRiderNameRef.current = groupRide.updateRiderName;
 
   const handleConfirmCrashSos = useCallback(() => {
     setCrashModalEvent(null);
@@ -497,7 +500,19 @@ export default function App() {
     restorePersistentVaultOnBoot()
       .then((res) => {
         if (!active) return;
+        if (res.restoredProfile) {
+          const restored = getRiderProfile();
+          updateRiderNameRef.current(restored.callsign, restored.bikeModel, restored.color);
+          const restoredTheme = readMigratedStorageKey('throttlelog_theme', 'sasta_theme');
+          if (restoredTheme === 'light' || restoredTheme === 'dark') {
+            setTheme(restoredTheme);
+          }
+          setBackgroundMode(getBackgroundTrackingMode());
+          setNativeShowWhenLocked(getShowOverLockScreenPref()).catch(() => {});
+          window.dispatchEvent(new CustomEvent('throttlelog-hud-prefs'));
+        }
         if (res.restoredRides > 0) {
+          window.dispatchEvent(new CustomEvent('throttlelog-garage-updated'));
           setSessionNotice(`Restored ${res.restoredRides} saved ride${res.restoredRides === 1 ? '' : 's'} from local backup.`);
           setTimeout(() => setSessionNotice(null), 5000);
         }
@@ -861,9 +876,30 @@ export default function App() {
     handleLiveRideRecorded(gpxString, true);
   }, [controls, gps.totalDistanceMeters, gps.markedWaypoints, handleLiveRideRecorded]);
 
-  // Apply Show-Over-Lockscreen preference & bind Hardware Trigger / Automation Listeners
+  const automationHandlersRef = useRef({
+    isRecordingLive,
+    controls,
+    groupRide,
+    setCurrentTab,
+    handleStopAndSaveRecording,
+    handleCancelCrashSos,
+  });
+  automationHandlersRef.current = {
+    isRecordingLive,
+    controls,
+    groupRide,
+    setCurrentTab,
+    handleStopAndSaveRecording,
+    handleCancelCrashSos,
+  };
+
+  // Apply Show-Over-Lockscreen preference & bind Hardware Trigger / Automation Listeners once
   useEffect(() => {
-    setNativeShowWhenLocked(getShowOverLockScreenPref()).catch(() => {});
+    const syncLockScreenPref = () => {
+      setNativeShowWhenLocked(getShowOverLockScreenPref()).catch(() => {});
+    };
+    syncLockScreenPref();
+    window.addEventListener('throttlelog-hud-prefs', syncLockScreenPref);
 
     let cancelled = false;
     let cleanupHardware: (() => void) | null = null;
@@ -871,14 +907,15 @@ export default function App() {
 
     addNativeHardwareTriggerListener((ev) => {
       if (cancelled || !getHardwareAutoTriggerPref()) return;
+      const live = automationHandlersRef.current.isRecordingLive;
       const label = ev.label || (ev.kind === 'bluetooth' ? 'Bluetooth Helmet' : 'Bike Charger');
-      if (ev.connected && !isRecordingLive) {
+      if (ev.connected && !live) {
         setHardwarePrompt({
           mode: 'start',
           title: `${label} Connected`,
           subtitle: 'Ready to start live GPS cockpit ride?',
         });
-      } else if (!ev.connected && isRecordingLive) {
+      } else if (!ev.connected && live) {
         setHardwarePrompt({
           mode: 'stop',
           title: `${label} Disconnected`,
@@ -892,21 +929,22 @@ export default function App() {
 
     const handleAutomationAction = (action: string) => {
       if (cancelled) return;
+      const latest = automationHandlersRef.current;
       if (action === 'com.throttlelog.app.ACTION_START_RIDE') {
-        if (!isRecordingLive) {
-          controls.startNewRecording();
+        if (!latest.isRecordingLive) {
+          latest.controls.startNewRecording();
           setIsRecordingLive(true);
         }
-        setCurrentTab('cockpit');
+        latest.setCurrentTab('cockpit');
       } else if (action === 'com.throttlelog.app.ACTION_STOP_RIDE') {
-        if (isRecordingLive) {
-          handleStopAndSaveRecording();
+        if (latest.isRecordingLive) {
+          latest.handleStopAndSaveRecording();
         }
       } else if (action === 'com.throttlelog.app.ACTION_SOS_CANCEL') {
-        handleCancelCrashSos();
-        if (groupRide.isOnRadar) groupRide.cancelSos();
+        latest.handleCancelCrashSos();
+        if (latest.groupRide.isOnRadar) latest.groupRide.cancelSos();
       } else if (action === 'com.throttlelog.app.ACTION_PTT_TRIGGER') {
-        setCurrentTab('cockpit');
+        latest.setCurrentTab('cockpit');
       }
     };
 
@@ -921,10 +959,11 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      window.removeEventListener('throttlelog-hud-prefs', syncLockScreenPref);
       if (cleanupHardware) cleanupHardware();
       if (cleanupAutomation) cleanupAutomation();
     };
-  }, [isRecordingLive, controls, groupRide, setCurrentTab, handleStopAndSaveRecording, handleCancelCrashSos]);
+  }, []);
 
   const handleSaveActiveToGarage = () => {
     if (!analysis) return;

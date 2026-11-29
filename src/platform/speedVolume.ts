@@ -55,8 +55,17 @@ export function getSpeedVolumeMode(): SpeedVolumeMode {
   }
 }
 
+function notifyVaultOfPrefChange(): void {
+  if (typeof window !== 'undefined') {
+    import('../features/garage/persistentVault')
+      .then(m => m.schedulePersistentVaultSync())
+      .catch(() => {});
+  }
+}
+
 export function setSpeedVolumeMode(mode: SpeedVolumeMode): void {
   writeMigratedStorageKey({ key: KEY_SPEED_VOLUME_MODE, value: mode });
+  notifyVaultOfPrefChange();
 }
 
 export function getShowOverLockScreenPref(): boolean {
@@ -70,6 +79,7 @@ export function getShowOverLockScreenPref(): boolean {
 
 export function setShowOverLockScreenPref(enabled: boolean): void {
   writeMigratedStorageKey({ key: KEY_SHOW_OVER_LOCKSCREEN, value: String(enabled) });
+  notifyVaultOfPrefChange();
 }
 
 export function getNightDimmerPref(): boolean {
@@ -83,6 +93,7 @@ export function getNightDimmerPref(): boolean {
 
 export function setNightDimmerPref(enabled: boolean): void {
   writeMigratedStorageKey({ key: KEY_NIGHT_DIMMER, value: String(enabled) });
+  notifyVaultOfPrefChange();
 }
 
 export function getHardwareAutoTriggerPref(): boolean {
@@ -96,4 +107,5 @@ export function getHardwareAutoTriggerPref(): boolean {
 
 export function setHardwareAutoTriggerPref(enabled: boolean): void {
   writeMigratedStorageKey({ key: KEY_HARDWARE_AUTO_TRIGGER, value: String(enabled) });
+  notifyVaultOfPrefChange();
 }

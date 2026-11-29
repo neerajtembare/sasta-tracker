@@ -22,6 +22,17 @@ import {
   pickNativeLocalVaultBackup,
   saveNativeLocalVault,
 } from '../../platform/nativeKeepAlive';
+import {
+  SpeedVolumeMode,
+  getSpeedVolumeMode,
+  setSpeedVolumeMode,
+  getShowOverLockScreenPref,
+  setShowOverLockScreenPref,
+  getNightDimmerPref,
+  setNightDimmerPref,
+  getHardwareAutoTriggerPref,
+  setHardwareAutoTriggerPref,
+} from '../../platform/speedVolume';
 import { readMigratedStorageKey, writeMigratedStorageKey } from '../../shared/units';
 
 export interface PersistentVaultSnapshot {
@@ -35,6 +46,11 @@ export interface PersistentVaultSnapshot {
     stopIntent?: boolean;
     backgroundMode?: 'keep_running' | 'stop_on_exit';
     permissionsSetupCompleted?: boolean;
+    nameOnboarded?: boolean;
+    speedVolumeMode?: SpeedVolumeMode;
+    showOverLockScreen?: boolean;
+    nightDimmer?: boolean;
+    hardwareAutoTrigger?: boolean;
   };
 }
 
@@ -57,6 +73,12 @@ export function buildPersistentVaultPayload(): string {
       stopIntent: getStopIntentEnabled(),
       backgroundMode: getBackgroundTrackingMode(),
       permissionsSetupCompleted: hasCompletedPermissionsSetup(),
+      nameOnboarded:
+        readMigratedStorageKey('throttlelog_name_onboarded', 'sasta_name_onboarded') === 'true',
+      speedVolumeMode: getSpeedVolumeMode(),
+      showOverLockScreen: getShowOverLockScreenPref(),
+      nightDimmer: getNightDimmerPref(),
+      hardwareAutoTrigger: getHardwareAutoTriggerPref(),
     },
   };
   return JSON.stringify(snapshot);
@@ -140,6 +162,21 @@ export function restoreVaultPayload(
       }
       if (prefs.permissionsSetupCompleted) {
         markPermissionsSetupCompleted();
+      }
+      if (prefs.nameOnboarded || (parsed.profile?.callsign && parsed.profile.callsign !== 'Rider')) {
+        writeMigratedStorageKey({ key: 'throttlelog_name_onboarded', value: 'true', legacyKey: 'sasta_name_onboarded' });
+      }
+      if (prefs.speedVolumeMode === 'off' || prefs.speedVolumeMode === 'low' || prefs.speedVolumeMode === 'high') {
+        setSpeedVolumeMode(prefs.speedVolumeMode);
+      }
+      if (typeof prefs.showOverLockScreen === 'boolean') {
+        setShowOverLockScreenPref(prefs.showOverLockScreen);
+      }
+      if (typeof prefs.nightDimmer === 'boolean') {
+        setNightDimmerPref(prefs.nightDimmer);
+      }
+      if (typeof prefs.hardwareAutoTrigger === 'boolean') {
+        setHardwareAutoTriggerPref(prefs.hardwareAutoTrigger);
       }
     }
 

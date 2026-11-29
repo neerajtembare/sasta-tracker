@@ -12,6 +12,7 @@ import {
   calculate3DOrientation,
   detectPhysicalMountPose,
   AutoMountCalibrator,
+  projectRollRateDegPerSec,
   computeGpsCentrifugalLeanDeg,
   blendGpsCentrifugalLean,
 } from '../src/features/cockpit/gyro3d.ts';
@@ -120,5 +121,35 @@ test('AutoMountCalibrator detects all 4 mount poses (upright, inverted, both lan
   const leanToRiderLeft = calculate3DOrientation(-25, 60, 0, landscapeRightCal, 'auto');
   assert.equal(leanToRiderLeft.leanAngle, -leanToRiderRight.leanAngle);
   assert.ok(Math.abs(leanToRiderRight.leanAngle) >= 15);
+  clearSavedCalibration();
+});
+
+test('projectRollRateDegPerSec aligns roll rotationRate sign across portrait, tilted, and horizontal mounts', () => {
+  resetTestEnvironment();
+  clearSavedCalibration();
+
+  // 1. Flat screen-up: forward = +Y, right lean = +rotGamma
+  const flatCal = createZeroCalibration(0, 0, 0, 0, 'auto', false);
+  assert.ok(Math.abs(projectRollRateDegPerSec(0, 0, 25, 0, flatCal) - 25) < 1e-4);
+
+  // 2. Reclined portrait (beta = 60°): forward = (0, +cos60=+0.5, -sin60=-0.866)
+  // Leaning right with omega = 20 deg/s produces wy = +10, wz = -17.3205
+  const tiltedCal = createZeroCalibration(60, 0, 0, 0, 'auto', false);
+  const projectedTilted = projectRollRateDegPerSec(-20 * Math.sin(Math.PI / 3), 0, 20 * Math.cos(Math.PI / 3), 0, tiltedCal);
+  assert.ok(Math.abs(projectedTilted - 20) < 0.05, `Expected +20 deg/s for tilted right lean, got ${projectedTilted}`);
+
+  // 3. Inverted portrait (screenAngle = 180, beta = 60): still upright wrt rider screen -> same +20 deg/s
+  const invCal = createZeroCalibration(60, 0, 0, 180, 'auto', false);
+  const projectedInv = projectRollRateDegPerSec(-20 * Math.sin(Math.PI / 3), 0, 20 * Math.cos(Math.PI / 3), 180, invCal);
+  assert.ok(Math.abs(projectedInv - 20) < 0.05, `Expected +20 deg/s for inverted portrait, got ${projectedInv}`);
+
+  // 4. Horizontal mount (landscape-left screenAngle=90 vs landscape-right screenAngle=270)
+  // Screen-rotated forward roll vector has sy=+0.5, sz=-0.866; screenAngle=90 maps sy=+rotBeta, screenAngle=270 maps sy=-rotBeta
+  const landLeftCal = createZeroCalibration(0, -60, 0, 90, 'landscape', false);
+  const landRightCal = createZeroCalibration(0, 60, 0, 270, 'landscape', false);
+  const landLeftFwdRate = projectRollRateDegPerSec(-20 * Math.sin(Math.PI / 3), 20 * Math.cos(Math.PI / 3), 0, 90, landLeftCal);
+  const landRightFwdRate = projectRollRateDegPerSec(-20 * Math.sin(Math.PI / 3), -20 * Math.cos(Math.PI / 3), 0, 270, landRightCal);
+  assert.ok(Math.abs(landLeftFwdRate - 20) < 0.1, `Expected +20 for landscape-left, got ${landLeftFwdRate}`);
+  assert.ok(Math.abs(landRightFwdRate - 20) < 0.1, `Expected +20 for landscape-right, got ${landRightFwdRate}`);
   clearSavedCalibration();
 });

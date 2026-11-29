@@ -882,10 +882,10 @@ export function useGroupRide() {
               setStatusMessage(detail || 'Connecting to Crew Radar...');
             } else if (status === 'disconnected') {
               setIsConnected(false);
-              setStatusMessage('Crew Radar reconnecting...');
+              setStatusMessage(detail || 'Crew Radar reconnecting...');
             } else {
               setIsConnected(false);
-              setStatusMessage('Crew Radar network reconnect in progress...');
+              setStatusMessage(detail || 'Crew Radar network reconnect in progress...');
             }
           },
         });

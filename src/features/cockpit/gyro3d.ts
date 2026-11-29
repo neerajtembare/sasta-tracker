@@ -357,8 +357,14 @@ export function projectRollRateDegPerSec(
   const sz = wz;
 
   if (calibration) {
-    const { eFwd } = getCalibratedBikeBasis(calibration);
-    return sx * eFwd.x + sy * eFwd.y + sz * eFwd.z;
+    const { u0, eLat } = getCalibratedBikeBasis(calibration);
+    // Align roll-rate vector with rigid-body kinematics against W3C rotationRate axes
+    // (positive around +Y flat, negative around -Z vertical, interpolated for stem rake)
+    const rx = eLat.y * (-u0.z) - eLat.z * u0.y;
+    const ry = eLat.z * u0.x - eLat.x * (-u0.z);
+    const rz = eLat.x * u0.y - eLat.y * u0.x;
+    const rMag = Math.hypot(rx, ry, rz) || 1;
+    return sx * (rx / rMag) + sy * (ry / rMag) + sz * (rz / rMag);
   }
   return sy;
 }

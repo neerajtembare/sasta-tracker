@@ -25,6 +25,16 @@ import {
 } from '../src/platform/appUpdater.ts';
 import { getBikeLifetimeStats, saveRiderProfile, getRiderProfile } from '../src/features/garage/riderProfile.ts';
 import { buildPersistentVaultPayload, restoreVaultPayload } from '../src/features/garage/persistentVault.ts';
+import {
+  getHardwareAutoTriggerPref,
+  getNightDimmerPref,
+  getShowOverLockScreenPref,
+  getSpeedVolumeMode,
+  setHardwareAutoTriggerPref,
+  setNightDimmerPref,
+  setShowOverLockScreenPref,
+  setSpeedVolumeMode,
+} from '../src/platform/speedVolume.ts';
 import { formatDurationSummary } from '../src/shared/units.ts';
 
 test('Garage storage CRUD preserves createdAt when updating older rides', () => {
@@ -181,6 +191,12 @@ test('persistentVault serializes and non-destructively restores rides and profil
   clearAllGarageRides();
 
   saveRiderProfile({ callsign: 'GhostRider', bikeModel: 'Himalayan 450', color: '#22c55e' });
+  localStorage.setItem('throttlelog_name_onboarded', 'true');
+  setSpeedVolumeMode('high');
+  setShowOverLockScreenPref(true);
+  setNightDimmerPref(true);
+  setHardwareAutoTriggerPref(false);
+
   const r1 = saveRideToGarage({
     name: 'Tamhini Ghat Run',
     distanceKm: 74.5,
@@ -196,6 +212,10 @@ test('persistentVault serializes and non-destructively restores rides and profil
   clearAllGarageRides();
   assert.equal(getGarageRides().length, 0);
   assert.equal(getRiderProfile().callsign, 'Rider');
+  assert.equal(getSpeedVolumeMode(), 'off');
+  assert.equal(getShowOverLockScreenPref(), false);
+  assert.equal(getNightDimmerPref(), false);
+  assert.equal(getHardwareAutoTriggerPref(), true);
 
   const restored = restoreVaultPayload(payload);
   assert.equal(restored.restoredRides, 1);
@@ -203,6 +223,11 @@ test('persistentVault serializes and non-destructively restores rides and profil
   assert.equal(getGarageRides()[0].id, r1.id);
   assert.equal(getRiderProfile().callsign, 'GhostRider');
   assert.equal(getRiderProfile().bikeModel, 'Himalayan 450');
+  assert.equal(localStorage.getItem('throttlelog_name_onboarded'), 'true');
+  assert.equal(getSpeedVolumeMode(), 'high');
+  assert.equal(getShowOverLockScreenPref(), true);
+  assert.equal(getNightDimmerPref(), true);
+  assert.equal(getHardwareAutoTriggerPref(), false);
 
   // Calling restore again should not duplicate rides or clobber edited local profile
   saveRiderProfile({ callsign: 'UpdatedCallsign' });

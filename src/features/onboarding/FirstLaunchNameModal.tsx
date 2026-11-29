@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Bike, Check, Sparkles } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { Bike, Check, ShieldCheck, Sparkles } from 'lucide-react';
 import { triggerHaptic } from '../../platform/audioChimes';
 import { readMigratedStorageKey, writeMigratedStorageKey } from '../../shared/units';
 import { AppTheme } from '../../shared/types';
+import { restoreVaultFromPickedDocument } from '../garage/persistentVault';
+import { getRiderProfile } from '../garage/riderProfile';
 
 interface FirstLaunchNameModalProps {
   currentName: string;
@@ -36,15 +39,24 @@ export const FirstLaunchNameModal: React.FC<FirstLaunchNameModalProps> = ({
   const [nameInput, setNameInput] = useState('');
   const [bikeInput, setBikeInput] = useState(currentBike);
   const [selectedColor, setSelectedColor] = useState(currentColor);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
 
   useEffect(() => {
-    try {
-      const onboarded = readMigratedStorageKey('throttlelog_name_onboarded', 'sasta_name_onboarded');
-      // If never onboarded and name is default 'Rider', prompt cleanly
-      if (!onboarded && (!currentName || currentName.toLowerCase() === 'rider')) {
-        setIsOpen(true);
-      }
-    } catch {}
+    const syncOpenState = () => {
+      try {
+        const onboarded = readMigratedStorageKey('throttlelog_name_onboarded', 'sasta_name_onboarded');
+        const profile = getRiderProfile();
+        const effectiveName = currentName && currentName.toLowerCase() !== 'rider' ? currentName : profile.callsign;
+        if (onboarded || (effectiveName && effectiveName.toLowerCase() !== 'rider')) {
+          setIsOpen(false);
+        } else {
+          setIsOpen(true);
+        }
+      } catch {}
+    };
+    syncOpenState();
+    window.addEventListener('throttlelog-hud-prefs', syncOpenState);
+    return () => window.removeEventListener('throttlelog-hud-prefs', syncOpenState);
   }, [currentName]);
 
   if (!isOpen) return null;
@@ -170,6 +182,41 @@ export const FirstLaunchNameModal: React.FC<FirstLaunchNameModalProps> = ({
             >
               Skip for now
             </button>
+
+            {Capacitor.isNativePlatform() && (
+              <div className="pt-1 border-t border-slate-500/20 space-y-1.5">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    triggerHaptic(20);
+                    setRestoreError(null);
+                    try {
+                      const res = await restoreVaultFromPickedDocument();
+                      if (!res.cancelled) {
+                        const restored = getRiderProfile();
+                        writeMigratedStorageKey({ key: 'throttlelog_name_onboarded', value: 'true', legacyKey: 'sasta_name_onboarded' });
+                        onSaveProfile(restored.callsign || 'Rider', restored.bikeModel || 'Motorcycle', restored.color || '#00f0ff');
+                        setIsOpen(false);
+                        onDismissed?.();
+                      }
+                    } catch (err: any) {
+                      setRestoreError(err?.message || 'Could not restore backup file.');
+                    }
+                  }}
+                  className={`w-full py-2 px-3 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+                    isLight
+                      ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
+                      : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Restore Local Backup (Documents/ThrottleLog)</span>
+                </button>
+                {restoreError && (
+                  <p className="text-[10px] text-rose-400 text-center">{restoreError}</p>
+                )}
+              </div>
+            )}
           </div>
         </form>
       </div>

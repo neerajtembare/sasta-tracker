@@ -143,6 +143,7 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
   const lastGpsPointTimeRef = useRef<number>(Date.now());
   const lastGpsHeadingRef = useRef<number | null>(null);
   const speedVolumeStepsRef = useRef<number>(0);
+  const speedVolumeInFlightRef = useRef<boolean>(false);
 
   const [tareOffset, setTareOffset] = useState(0);
   const [mountMode, setMountModeState] = useState<'handlebar' | 'pocket'>(() => {
@@ -352,9 +353,12 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     const added = speedVolumeStepsRef.current;
     if (added <= 0) return;
     speedVolumeStepsRef.current = 0;
-    for (let i = 0; i < added; i++) {
-      adjustNativeMediaVolumeStep(false).catch(() => {});
-    }
+    speedVolumeInFlightRef.current = true;
+    adjustNativeMediaVolumeStep(false, added)
+      .catch(() => 0)
+      .finally(() => {
+        speedVolumeInFlightRef.current = false;
+      });
   }, []);
 
   useEffect(() => {
@@ -527,6 +531,7 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
         );
         if (autoCal) {
           calibrationRef.current = autoCal;
+          setIsGyroCalibrated(true);
         }
 
         const reading = calculate3DOrientation(
@@ -792,18 +797,24 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     if (altitude !== null) setCurrentAltitude(altitude);
     setGpsAccuracy(accuracy);
 
-    // 4. Speed-dependent media/PTT volume ramp (1 step max per fix, hysteresis-guarded)
-    if (isRecordingRef.current && !isPausedRef.current) {
+    // 4. Speed-dependent media/PTT volume ramp (1 step max per fix, hysteresis & in-flight guarded)
+    if (isRecordingRef.current && !isPausedRef.current && !speedVolumeInFlightRef.current) {
       const volMode = getSpeedVolumeMode();
       if (volMode !== 'off') {
         const target = computeTargetSpeedVolumeSteps(volMode, kmh, speedVolumeStepsRef.current);
         if (target !== speedVolumeStepsRef.current) {
           const raise = target > speedVolumeStepsRef.current;
-          adjustNativeMediaVolumeStep(raise).then((applied) => {
-            if (applied) {
-              speedVolumeStepsRef.current = Math.max(0, speedVolumeStepsRef.current + (raise ? 1 : -1));
-            }
-          }).catch(() => {});
+          speedVolumeInFlightRef.current = true;
+          adjustNativeMediaVolumeStep(raise, 1)
+            .then((deltaApplied) => {
+              if (deltaApplied > 0) {
+                speedVolumeStepsRef.current = Math.max(0, speedVolumeStepsRef.current + (raise ? deltaApplied : -deltaApplied));
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              speedVolumeInFlightRef.current = false;
+            });
         }
       }
     }

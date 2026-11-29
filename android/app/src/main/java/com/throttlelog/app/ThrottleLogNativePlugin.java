@@ -415,31 +415,39 @@ public class ThrottleLogNativePlugin extends Plugin {
     @PluginMethod
     public void adjustMediaVolumeStep(PluginCall call) {
         boolean raise = Boolean.TRUE.equals(call.getBoolean("raise", true));
+        Integer requestedSteps = call.getInt("steps", 1);
+        int steps = requestedSteps == null ? 1 : Math.max(1, Math.min(10, requestedSteps));
         try {
             if (audioManager == null && getContext() != null) {
                 audioManager = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
             }
             if (audioManager == null) {
-                call.resolve(new JSObject().put("applied", false));
+                call.resolve(new JSObject().put("applied", false).put("deltaApplied", 0));
                 return;
             }
-            int before = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int direction = raise ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
             int maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-            audioManager.adjustStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                raise ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
-                0
-            );
+            int deltaApplied = 0;
+            for (int i = 0; i < steps; i++) {
+                int before = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0);
+                int afterStep = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                if (afterStep == before) {
+                    break;
+                }
+                deltaApplied++;
+            }
             int after = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
             JSObject ret = new JSObject();
-            ret.put("applied", before != after);
+            ret.put("applied", deltaApplied > 0);
+            ret.put("deltaApplied", deltaApplied);
             ret.put("currentVolume", after);
             ret.put("maxVolume", maxVol);
             call.resolve(ret);
         } catch (SecurityException se) {
-            call.resolve(new JSObject().put("applied", false));
+            call.resolve(new JSObject().put("applied", false).put("deltaApplied", 0));
         } catch (Exception e) {
-            call.resolve(new JSObject().put("applied", false));
+            call.resolve(new JSObject().put("applied", false).put("deltaApplied", 0));
         }
     }
 

@@ -461,6 +461,7 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
                 setIsNightDimmer(prev => {
                   const next = !prev;
                   setNightDimmerPref(next);
+                  window.dispatchEvent(new CustomEvent('throttlelog-hud-prefs'));
                   return next;
                 });
               }}

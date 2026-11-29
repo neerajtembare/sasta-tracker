@@ -73,7 +73,12 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug assembleRelease --stacktrace
+          SIGNING_FLAG=""
+          if [ ! -f app/release.keystore ]; then
+            echo "::warning::KEYSTORE_BASE64 secret not set; falling back to debug signing for release APK (-PallowDebugReleaseSigning)."
+            SIGNING_FLAG="-PallowDebugReleaseSigning"
+          fi
+          ./gradlew assembleDebug assembleRelease $SIGNING_FLAG --stacktrace
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4

@@ -109,14 +109,12 @@ jobs:
           name: "ThrottleLog Android APK v${{ steps.meta.outputs.version }}"
           body: |
             ### ThrottleLog Android Standalone APK (v${{ steps.meta.outputs.version }})
-            Direct standalone motorcycle crew radar & blackbox tracker for Android:
-            - **Emergency SOS 2-Way Clearance**: Senders have a prominent "I'm Safe / Cancel SOS" action button that broadcasts clearance across the squad with instant clearance banners and spoken audio announcements.
-            - **Permissions & Background Location Disclosure**: Onboarding checklist for GPS, Motion sensors, Microphone, Play-compliant prominent background disclosure, and choice between background keep-alive or stop-on-exit.
-            - **Immediate Privacy & Stop Tracking**: Stops all background GPS watches, releases CPU wake-locks, and shuts down the native Android Foreground Service for zero-battery standby.
-            - **PTT Push-to-Talk & Intercom Audio**: Walkie-talkie voice blasts and squad callouts with audio focus ducking for Sena, Cardo, and Bluetooth intercoms.
-            - **High-G Impact Crash Detection**: Native 50 Hz accelerometer high-G impact watchdog + GPS speed confirmation with audible abort countdown and automatic squad distress ping.
-            - **Offline Pune & Western Ghats Regional Cache**: Rate-limited tile caching of Pune, Mulshi, Lavasa, Lonavala, and Tamhini Ghat for low-signal canyon riding.
-            - **In-App Update Checker**: 1-tap update verification synced with GitHub Releases without losing stored rides or settings.
+            Direct standalone motorcycle crew radar, telemetry cockpit & blackbox tracker for Android:
+            - **Auto-Calibrating 4-Orientation Gyro**: Automatically detects upright/inverted portrait and both horizontal landscape handlebar mounts during calm riding for accurate signed lean & pitch telemetry.
+            - **APK Reinstall Local Persistence**: Preserves Garage rides and rider profile across upgrades/reinstalls via Android backup/fragile-data preservation and `Documents/ThrottleLog/throttlelog_backup.json` auto-mirroring.
+            - **Canyon Network Recovery & GPS Heartbeat**: Native `ConnectivityManager.NetworkCallback` handover detection, dead-zone backoff pausing, and `minDistance = 0` 1 Hz native GPS heartbeat at stops.
+            - **Speed-Adaptive Audio, Lockscreen HUD & Hardware Triggers**: Hysteresis volume scaling (`+30`/`+20 km/h`), show-over-lockscreen & night glare dimmer, BT helmet / USB charger ride prompts, and Tasker broadcast intents.
+            - **Emergency SOS, PTT & Offline Maps**: Encrypted MQTT squad radar, 50 Hz high-G crash detection, walkie-talkie voice blasts with audio ducking, and Pune/Western Ghats offline tile caching.
           files: |
             throttlelog.apk
             throttlelog-debug.apk

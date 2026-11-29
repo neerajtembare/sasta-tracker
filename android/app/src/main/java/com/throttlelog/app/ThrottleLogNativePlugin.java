@@ -1,28 +1,51 @@
 package com.throttlelog.app;
 
 import android.Manifest;
+import android.app.Activity;
+import android.bluetooth.BluetoothDevice;
+import android.content.BroadcastReceiver;
+import android.content.ContentResolver;
+import android.content.ContentUris;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.PowerManager;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.view.WindowManager;
+import androidx.activity.result.ActivityResult;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLDecoder;
@@ -80,7 +103,33 @@ public class ThrottleLogNativePlugin extends Plugin {
 
     private AudioManager audioManager;
     private AudioFocusRequest audioFocusRequest;
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private Boolean lastNetConnected = null;
+    private Boolean lastNetValidated = null;
+    private String lastNetTransport = null;
+    private BroadcastReceiver hardwareTriggerReceiver;
+    public static String lastPendingAutomationAction = null;
     private final ExecutorService unshortenExecutor = Executors.newFixedThreadPool(2);
+    private final ExecutorService vaultExecutor = Executors.newSingleThreadExecutor();
+    private static final String VAULT_FILE_NAME = "throttlelog_vault.json";
+    private static final String PUBLIC_BACKUP_NAME = "throttlelog_backup.json";
+    private static final String VAULT_PREFS = "throttlelog_vault_prefs";
+    private static final String PREF_DOC_BACKUP_URI = "documents_backup_uri";
+
+    public static boolean deliverAutomationAction(String action) {
+        if (action == null || action.isEmpty()) return false;
+        lastPendingAutomationAction = action;
+        if (activeInstance != null) {
+            try {
+                JSObject payload = new JSObject();
+                payload.put("action", action);
+                activeInstance.notifyListeners("onAutomationCommand", payload);
+                return true;
+            } catch (Exception ignored) {}
+        }
+        return false;
+    }
 
     public static void deliverSharedText(String text, boolean notifyListenersNow) {
         lastSharedText = text;
@@ -273,6 +322,227 @@ public class ThrottleLogNativePlugin extends Plugin {
 
             notifyListeners("onNativeCrashDetected", data);
         };
+
+        registerNetworkObserver();
+        registerHardwareTriggerReceiver();
+    }
+
+    private void registerHardwareTriggerReceiver() {
+        try {
+            if (getContext() == null || hardwareTriggerReceiver != null) return;
+            hardwareTriggerReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null || intent.getAction() == null) return;
+                    String action = intent.getAction();
+                    JSObject payload = new JSObject();
+                    if (Intent.ACTION_POWER_CONNECTED.equals(action)) {
+                        payload.put("kind", "power");
+                        payload.put("connected", true);
+                        payload.put("label", "Bike Charger");
+                        notifyListeners("onHardwareTrigger", payload);
+                    } else if (Intent.ACTION_POWER_DISCONNECTED.equals(action)) {
+                        payload.put("kind", "power");
+                        payload.put("connected", false);
+                        payload.put("label", "Bike Charger");
+                        notifyListeners("onHardwareTrigger", payload);
+                    } else if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)
+                        || BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
+                        boolean isConnected = BluetoothDevice.ACTION_ACL_CONNECTED.equals(action);
+                        String btLabel = "Bluetooth Helmet";
+                        try {
+                            boolean canReadBtName = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+                            if (canReadBtName) {
+                                BluetoothDevice dev = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                                    ? intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice.class)
+                                    : intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                                if (dev != null && dev.getName() != null && !dev.getName().trim().isEmpty()) {
+                                    btLabel = dev.getName().trim();
+                                }
+                            }
+                        } catch (SecurityException ignored) {}
+                        payload.put("kind", "bluetooth");
+                        payload.put("connected", isConnected);
+                        payload.put("label", btLabel);
+                        notifyListeners("onHardwareTrigger", payload);
+                    }
+                }
+            };
+
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_POWER_CONNECTED);
+            filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
+            filter.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+            filter.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
+            ContextCompat.registerReceiver(getContext(), hardwareTriggerReceiver, filter, ContextCompat.RECEIVER_EXPORTED);
+        } catch (Exception e) {
+            android.util.Log.w("ThrottleLogNative", "Hardware trigger receiver registration failed: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void getPendingAutomationAction(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("action", lastPendingAutomationAction);
+        lastPendingAutomationAction = null;
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setShowWhenLocked(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        if (getActivity() != null) {
+            getActivity().runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        getActivity().setShowWhenLocked(enabled);
+                    } else {
+                        if (enabled) {
+                            getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+                        } else {
+                            getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+                        }
+                    }
+                } catch (Exception ignored) {}
+                call.resolve();
+            });
+        } else {
+            call.resolve();
+        }
+    }
+
+    @PluginMethod
+    public void adjustMediaVolumeStep(PluginCall call) {
+        boolean raise = Boolean.TRUE.equals(call.getBoolean("raise", true));
+        try {
+            if (audioManager == null && getContext() != null) {
+                audioManager = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            }
+            if (audioManager == null) {
+                call.resolve(new JSObject().put("applied", false));
+                return;
+            }
+            int before = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            audioManager.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                raise ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+                0
+            );
+            int after = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+            JSObject ret = new JSObject();
+            ret.put("applied", before != after);
+            ret.put("currentVolume", after);
+            ret.put("maxVolume", maxVol);
+            call.resolve(ret);
+        } catch (SecurityException se) {
+            call.resolve(new JSObject().put("applied", false));
+        } catch (Exception e) {
+            call.resolve(new JSObject().put("applied", false));
+        }
+    }
+
+    private JSObject buildNetworkStatePayload() {
+        boolean connected = false;
+        boolean validated = false;
+        String transport = "none";
+        try {
+            ConnectivityManager cm = connectivityManager != null
+                ? connectivityManager
+                : (getContext() != null ? (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE) : null);
+            if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network active = cm.getActiveNetwork();
+                if (active != null) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                    if (caps != null) {
+                        connected = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                        validated = connected && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                            transport = "wifi";
+                        } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                            transport = "cellular";
+                        } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                            transport = "ethernet";
+                        } else {
+                            transport = "other";
+                        }
+                    }
+                }
+            } else if (cm != null) {
+                android.net.NetworkInfo info = cm.getActiveNetworkInfo();
+                connected = info != null && info.isConnected();
+                validated = connected;
+                transport = info != null && info.getTypeName() != null ? info.getTypeName().toLowerCase(Locale.US) : "other";
+            }
+        } catch (Exception ignored) {}
+
+        JSObject ret = new JSObject();
+        ret.put("connected", connected);
+        ret.put("validated", validated);
+        ret.put("transport", transport);
+        return ret;
+    }
+
+    private void emitNetworkStateIfChanged() {
+        try {
+            JSObject payload = buildNetworkStatePayload();
+            boolean connected = payload.optBoolean("connected", false);
+            boolean validated = payload.optBoolean("validated", false);
+            String transport = payload.optString("transport", "none");
+            if (lastNetConnected != null &&
+                lastNetConnected == connected &&
+                lastNetValidated != null &&
+                lastNetValidated == validated &&
+                transport.equals(lastNetTransport)) {
+                return;
+            }
+            lastNetConnected = connected;
+            lastNetValidated = validated;
+            lastNetTransport = transport;
+            notifyListeners("onNetworkStateChanged", payload);
+        } catch (Exception ignored) {}
+    }
+
+    private void registerNetworkObserver() {
+        try {
+            if (getContext() == null) return;
+            connectivityManager = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (connectivityManager == null || networkCallback != null) return;
+
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(@androidx.annotation.NonNull Network network) {
+                    emitNetworkStateIfChanged();
+                }
+
+                @Override
+                public void onLost(@androidx.annotation.NonNull Network network) {
+                    emitNetworkStateIfChanged();
+                }
+
+                @Override
+                public void onCapabilitiesChanged(@androidx.annotation.NonNull Network network, @androidx.annotation.NonNull NetworkCapabilities caps) {
+                    emitNetworkStateIfChanged();
+                }
+            };
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                connectivityManager.registerDefaultNetworkCallback(networkCallback);
+            } else {
+                NetworkRequest req = new NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build();
+                connectivityManager.registerNetworkCallback(req, networkCallback);
+            }
+        } catch (Exception e) {
+            android.util.Log.w("ThrottleLogNative", "NetworkCallback registration failed: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void getNetworkState(PluginCall call) {
+        call.resolve(buildNetworkStatePayload());
     }
 
     @PluginMethod
@@ -739,6 +1009,235 @@ public class ThrottleLogNativePlugin extends Plugin {
         });
     }
 
+    private static byte[] readAllBytes(InputStream is) throws Exception {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        int n;
+        while ((n = is.read(chunk)) != -1) {
+            buffer.write(chunk, 0, n);
+        }
+        return buffer.toByteArray();
+    }
+
+    private static boolean writeBytesToUri(ContentResolver resolver, Uri uri, byte[] data) {
+        try (OutputStream os = resolver.openOutputStream(uri, "wt")) {
+            if (os == null) return false;
+            os.write(data);
+            os.flush();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static Uri findMediaStoreBackupUri(ContentResolver resolver) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null;
+        Uri collection = MediaStore.Files.getContentUri("external");
+        String[] projection = new String[] { MediaStore.Files.FileColumns._ID };
+        String selection = MediaStore.MediaColumns.DISPLAY_NAME + "=? AND "
+            + MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?";
+        String[] args = new String[] { PUBLIC_BACKUP_NAME, Environment.DIRECTORY_DOCUMENTS + "/ThrottleLog%" };
+        try (Cursor cursor = resolver.query(collection, projection, selection, args, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")) {
+            if (cursor != null && cursor.moveToFirst()) {
+                long id = cursor.getLong(0);
+                return ContentUris.withAppendedId(collection, id);
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private static void writeDocumentsMirror(Context ctx, byte[] data) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver resolver = ctx.getContentResolver();
+                SharedPreferences prefs = ctx.getSharedPreferences(VAULT_PREFS, Context.MODE_PRIVATE);
+                String savedUriStr = prefs.getString(PREF_DOC_BACKUP_URI, null);
+                if (savedUriStr != null && !savedUriStr.isEmpty()) {
+                    try {
+                        Uri existingUri = Uri.parse(savedUriStr);
+                        if (writeBytesToUri(resolver, existingUri, data)) {
+                            return;
+                        }
+                    } catch (Exception ignored) {}
+                }
+
+                Uri foundUri = findMediaStoreBackupUri(resolver);
+                if (foundUri != null && writeBytesToUri(resolver, foundUri, data)) {
+                    prefs.edit().putString(PREF_DOC_BACKUP_URI, foundUri.toString()).apply();
+                    return;
+                }
+
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, PUBLIC_BACKUP_NAME);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, "application/json");
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS + "/ThrottleLog");
+                Uri createdUri = resolver.insert(MediaStore.Files.getContentUri("external"), values);
+                if (createdUri != null && writeBytesToUri(resolver, createdUri, data)) {
+                    prefs.edit().putString(PREF_DOC_BACKUP_URI, createdUri.toString()).apply();
+                }
+            } else if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+                File docsDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "ThrottleLog");
+                if (!docsDir.exists()) docsDir.mkdirs();
+                File outFile = new File(docsDir, PUBLIC_BACKUP_NAME);
+                try (FileOutputStream fos = new FileOutputStream(outFile, false)) {
+                    fos.write(data);
+                    fos.flush();
+                }
+            }
+        } catch (Exception e) {
+            android.util.Log.w("ThrottleLogVault", "Documents mirror write warning: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void saveLocalVault(PluginCall call) {
+        String payload = call.getString("payload");
+        if (payload == null || payload.isEmpty()) {
+            call.reject("Vault payload is empty");
+            return;
+        }
+        Context ctx = getContext();
+        if (ctx == null) {
+            call.reject("Context unavailable");
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext();
+        final byte[] data = payload.getBytes(StandardCharsets.UTF_8);
+
+        vaultExecutor.execute(() -> {
+            boolean internalSaved = false;
+            try {
+                File tmpFile = new File(appCtx.getFilesDir(), VAULT_FILE_NAME + ".tmp");
+                File targetFile = new File(appCtx.getFilesDir(), VAULT_FILE_NAME);
+                try (FileOutputStream fos = new FileOutputStream(tmpFile, false)) {
+                    fos.write(data);
+                    fos.getFD().sync();
+                }
+                if (targetFile.exists()) targetFile.delete();
+                internalSaved = tmpFile.renameTo(targetFile);
+            } catch (Exception e) {
+                android.util.Log.w("ThrottleLogVault", "Internal vault save error: " + e.getMessage());
+            }
+
+            writeDocumentsMirror(appCtx, data);
+
+            JSObject ret = new JSObject();
+            ret.put("saved", internalSaved);
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void loadLocalVault(PluginCall call) {
+        Context ctx = getContext();
+        if (ctx == null) {
+            call.resolve(new JSObject().put("payload", null).put("source", "none"));
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext();
+
+        vaultExecutor.execute(() -> {
+            // 1. Primary: app-private vault preserved across APK upgrades and OS "Keep data" uninstalls
+            try {
+                File targetFile = new File(appCtx.getFilesDir(), VAULT_FILE_NAME);
+                if (targetFile.exists() && targetFile.length() > 0) {
+                    try (FileInputStream fis = new FileInputStream(targetFile)) {
+                        String json = new String(readAllBytes(fis), StandardCharsets.UTF_8);
+                        JSObject ret = new JSObject();
+                        ret.put("payload", json);
+                        ret.put("source", "internal");
+                        call.resolve(ret);
+                        return;
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            // 2. Fallback: public Documents/ThrottleLog backup if accessible by this UID / Android <= 10
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentResolver resolver = appCtx.getContentResolver();
+                    Uri uri = findMediaStoreBackupUri(resolver);
+                    if (uri != null) {
+                        try (InputStream is = resolver.openInputStream(uri)) {
+                            if (is != null) {
+                                String json = new String(readAllBytes(is), StandardCharsets.UTF_8);
+                                JSObject ret = new JSObject();
+                                ret.put("payload", json);
+                                ret.put("source", "documents");
+                                call.resolve(ret);
+                                return;
+                            }
+                        }
+                    }
+                } else if (ContextCompat.checkSelfPermission(appCtx, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+                    File pubFile = new File(new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "ThrottleLog"), PUBLIC_BACKUP_NAME);
+                    if (pubFile.exists() && pubFile.length() > 0) {
+                        try (FileInputStream fis = new FileInputStream(pubFile)) {
+                            String json = new String(readAllBytes(fis), StandardCharsets.UTF_8);
+                            JSObject ret = new JSObject();
+                            ret.put("payload", json);
+                            ret.put("source", "documents");
+                            call.resolve(ret);
+                            return;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            JSObject empty = new JSObject();
+            empty.put("payload", null);
+            empty.put("source", "none");
+            call.resolve(empty);
+        });
+    }
+
+    @PluginMethod
+    public void pickLocalVaultBackup(PluginCall call) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "application/json", "text/plain" });
+            startActivityForResult(call, intent, "handleVaultPickResult");
+        } catch (Exception e) {
+            call.reject("Could not open backup picker: " + e.getMessage());
+        }
+    }
+
+    @ActivityCallback
+    private void handleVaultPickResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            JSObject canceled = new JSObject();
+            canceled.put("cancelled", true);
+            canceled.put("payload", null);
+            call.resolve(canceled);
+            return;
+        }
+        Uri uri = result.getData().getData();
+        Context ctx = getContext();
+        if (ctx == null) {
+            call.reject("Context unavailable");
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext();
+        vaultExecutor.execute(() -> {
+            try (InputStream is = appCtx.getContentResolver().openInputStream(uri)) {
+                if (is == null) {
+                    call.reject("Unable to read selected backup file");
+                    return;
+                }
+                String json = new String(readAllBytes(is), StandardCharsets.UTF_8);
+                JSObject ret = new JSObject();
+                ret.put("cancelled", false);
+                ret.put("payload", json);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Failed to read backup file: " + e.getMessage());
+            }
+        });
+    }
+
     @Override
     protected void handleOnDestroy() {
         super.handleOnDestroy();
@@ -746,7 +1245,20 @@ public class ThrottleLogNativePlugin extends Plugin {
             activeInstance = null;
         }
         try {
+            if (connectivityManager != null && networkCallback != null) {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+            }
+        } catch (Exception ignored) {}
+        networkCallback = null;
+        try {
+            if (getContext() != null && hardwareTriggerReceiver != null) {
+                getContext().unregisterReceiver(hardwareTriggerReceiver);
+            }
+        } catch (Exception ignored) {}
+        hardwareTriggerReceiver = null;
+        try {
             unshortenExecutor.shutdownNow();
+            vaultExecutor.shutdown();
         } catch (Exception ignored) {}
         abandonTransientAudioFocus();
         synchronized (ttsLock) {

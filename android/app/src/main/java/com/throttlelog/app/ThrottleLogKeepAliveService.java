@@ -24,6 +24,7 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
@@ -60,8 +61,52 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
     private boolean isListening = false;
     private double totalDistanceMeters = 0.0;
     private Location lastLocation = null;
+    private Location lastGpsHardwareFix = null;
     private volatile long lastGpsFixTimestamp = 0;
+    private volatile long lastGpsFixElapsedMs = 0L;
     private long lastNotificationUpdateTs = 0;
+
+    private static final long GPS_HEARTBEAT_INTERVAL_MS = 2000L;
+    private static final long GPS_STALE_CUTOFF_MS = 8000L;
+    private boolean heartbeatRunning = false;
+    private final Runnable gpsHeartbeatRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isListening) {
+                heartbeatRunning = false;
+                return;
+            }
+            Location fix;
+            synchronized (stateLock) {
+                fix = lastGpsHardwareFix;
+            }
+            if (fix != null && lastGpsFixElapsedMs > 0L) {
+                long ageMs = SystemClock.elapsedRealtime() - lastGpsFixElapsedMs;
+                if (ageMs >= 1600L && ageMs <= GPS_STALE_CUTOFF_MS) {
+                    Location refreshed = new Location(fix);
+                    refreshed.setTime(System.currentTimeMillis());
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
+                        refreshed.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+                    }
+                    // Keep speed 0 when stopped/repeating a stationary fix so we never fake motion
+                    if (refreshed.hasSpeed() && ageMs >= GPS_HEARTBEAT_INTERVAL_MS) {
+                        refreshed.setSpeed(0f);
+                    }
+                    LocationCallback cb = locationCallback;
+                    double currentTotalDist;
+                    synchronized (stateLock) {
+                        currentTotalDist = totalDistanceMeters;
+                    }
+                    if (cb != null) {
+                        try {
+                            cb.onLocationUpdate(refreshed, currentTotalDist);
+                        } catch (Exception ignored) {}
+                    }
+                }
+            }
+            mainHandler.postDelayed(this, GPS_HEARTBEAT_INTERVAL_MS);
+        }
+    };
 
     private static volatile boolean crashDetectionEnabled = true;
     private static volatile ThrottleLogKeepAliveService runningInstance = null;
@@ -195,12 +240,13 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
 
             Looper targetLooper = gpsLooper != null ? gpsLooper : Looper.getMainLooper();
 
-            // 1. Hardware GNSS Satellite Provider (1000ms / 0.5m) on background Looper
+            // 1. Hardware GNSS Satellite Provider (1000ms / 0m minDistance) on background Looper
+            // minDistance = 0f prevents stalled UI/crew fixes when paused at traffic lights or regroup stops.
             if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 locationManager.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
                     1000L,
-                    0.5f,
+                    0f,
                     this,
                     targetLooper
                 );
@@ -218,12 +264,18 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
                 );
                 isListening = true;
             }
+            if (isListening && !heartbeatRunning) {
+                heartbeatRunning = true;
+                mainHandler.postDelayed(gpsHeartbeatRunnable, GPS_HEARTBEAT_INTERVAL_MS);
+            }
         } catch (Exception e) {
             android.util.Log.w("ThrottleLogService", "Could not start native GPS listener: " + e.getMessage());
         }
     }
 
     private void stopNativeLocationUpdates() {
+        heartbeatRunning = false;
+        mainHandler.removeCallbacks(gpsHeartbeatRunnable);
         if (locationManager != null && isListening) {
             try {
                 locationManager.removeUpdates(this);
@@ -240,6 +292,10 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
 
         if (isGps) {
             lastGpsFixTimestamp = now;
+            lastGpsFixElapsedMs = SystemClock.elapsedRealtime();
+            synchronized (stateLock) {
+                lastGpsHardwareFix = new Location(location);
+            }
         } else if (LocationManager.NETWORK_PROVIDER.equals(provider)) {
             if (now - lastGpsFixTimestamp < 4500) {
                 return;

@@ -13,7 +13,7 @@ import {
   setBackgroundTrackingMode,
   hasCompletedPermissionsSetup,
   markPermissionsSetupCompleted,
-} from '../src/utils/riderProfile.ts';
+} from '../src/features/garage/riderProfile.ts';
 
 test('audio callout & stop intent preferences preserve defaults and legacy voice fallback', () => {
   resetTestEnvironment();

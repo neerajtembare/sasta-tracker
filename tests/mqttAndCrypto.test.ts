@@ -6,12 +6,12 @@ import {
   encodeMqttConnectPacket,
   decodeMqttFrames,
   SimpleMqttClient,
-} from '../src/utils/mqttClient.ts';
+} from '../src/features/crew/mqttClient.ts';
 import {
   deriveRoomCryptoContext,
   encryptCrewPayload,
   decryptCrewPayload,
-} from '../src/utils/crewCrypto.ts';
+} from '../src/features/crew/crewCrypto.ts';
 
 function encodeVarLen(len: number): number[] {
   return encodeMqttRemainingLength(len);
@@ -202,6 +202,14 @@ test('SimpleMqttClient recovers cleanly when WebSocket stalls in CONNECTING stat
   assert.ok(reconnectTimer, 'Expected single reconnect timer after stalled CONNECTING close');
   reconnectTimer!.fn();
   assert.equal(sockets.length, 2);
+
+  // Dead-zone pause suppresses futile reconnects until signal returns
+  client.setNetworkReachability(false);
+  const deadZoneReconnects = scheduled.filter(s => !s.cleared && s.ms >= 1000 && s.ms < 28000);
+  assert.equal(deadZoneReconnects.length, 0, 'Expected dead-zone offline state to pause pending retries');
+
+  client.setNetworkReachability(true);
+  assert.equal(sockets.length, 3, 'Expected immediate 0ms reconnect when validated network returns');
 
   client.destroy();
 });

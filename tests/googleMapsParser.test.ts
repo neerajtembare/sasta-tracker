@@ -6,7 +6,7 @@ import {
   parseGoogleMapsRoute,
   isShortOrRedirectGoogleUrl,
   extractUrlFromText,
-} from '../src/utils/googleMapsParser.ts';
+} from '../src/features/routes/googleMapsParser.ts';
 
 test('extractUrlFromText and isShortOrRedirectGoogleUrl detect share links cleanly', () => {
   const shared = 'Check out Tamhini Ghat ride https://maps.app.goo.gl/XyZ123?g_st=ac join fast!';

@@ -17,14 +17,15 @@ import {
   verifyGaragePin,
   lockGarageSession,
   isGarageLocked,
-} from '../src/utils/storage.ts';
+} from '../src/features/garage/storage.ts';
 import {
   isNewerVersion,
   checkAppForUpdates,
   CURRENT_APP_VERSION,
-} from '../src/utils/appUpdater.ts';
-import { getBikeLifetimeStats } from '../src/utils/riderProfile.ts';
-import { formatDurationSummary } from '../src/utils/units.ts';
+} from '../src/platform/appUpdater.ts';
+import { getBikeLifetimeStats, saveRiderProfile, getRiderProfile } from '../src/features/garage/riderProfile.ts';
+import { buildPersistentVaultPayload, restoreVaultPayload } from '../src/features/garage/persistentVault.ts';
+import { formatDurationSummary } from '../src/shared/units.ts';
 
 test('Garage storage CRUD preserves createdAt when updating older rides', () => {
   resetTestEnvironment();
@@ -172,5 +173,42 @@ test('importGarageBackup merges valid rides, ignores malformed items, and persis
   assert.equal(merged[0].id, 'backup-ride-1');
   assert.equal(merged[1].id, existing.id);
   assert.equal(getGarageRides().length, 2);
+  clearAllGarageRides();
+});
+
+test('persistentVault serializes and non-destructively restores rides and profile after fresh install', () => {
+  resetTestEnvironment();
+  clearAllGarageRides();
+
+  saveRiderProfile({ callsign: 'GhostRider', bikeModel: 'Himalayan 450', color: '#22c55e' });
+  const r1 = saveRideToGarage({
+    name: 'Tamhini Ghat Run',
+    distanceKm: 74.5,
+    maxSpeedKmh: 108,
+    gpxContent: '<gpx><trk/></gpx>',
+    createdAt: 1700001000000,
+  });
+
+  const payload = buildPersistentVaultPayload();
+
+  // Simulate APK uninstall + reinstall (empty localStorage & IDB)
+  resetTestEnvironment();
+  clearAllGarageRides();
+  assert.equal(getGarageRides().length, 0);
+  assert.equal(getRiderProfile().callsign, 'Rider');
+
+  const restored = restoreVaultPayload(payload);
+  assert.equal(restored.restoredRides, 1);
+  assert.equal(restored.restoredProfile, true);
+  assert.equal(getGarageRides()[0].id, r1.id);
+  assert.equal(getRiderProfile().callsign, 'GhostRider');
+  assert.equal(getRiderProfile().bikeModel, 'Himalayan 450');
+
+  // Calling restore again should not duplicate rides or clobber edited local profile
+  saveRiderProfile({ callsign: 'UpdatedCallsign' });
+  const second = restoreVaultPayload(payload);
+  assert.equal(second.restoredRides, 0);
+  assert.equal(second.restoredProfile, false);
+  assert.equal(getRiderProfile().callsign, 'UpdatedCallsign');
   clearAllGarageRides();
 });

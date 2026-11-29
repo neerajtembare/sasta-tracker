@@ -4,7 +4,7 @@ import { installDomShim, resetTestEnvironment, dispatchWindowEvent } from './dom
 
 installDomShim();
 
-import { crashDetector, CrashEvent } from '../src/utils/crashDetection.ts';
+import { crashDetector, CrashEvent } from '../src/features/cockpit/crashDetection.ts';
 
 test('crashDetector distinguishes gradual braking after pothole from abrupt post-impact stop', () => {
   resetTestEnvironment();

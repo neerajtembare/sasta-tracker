@@ -18,7 +18,7 @@ import {
   escapeHtml,
   sanitizeHexColor,
   sanitizeCssIdentifier,
-} from '../src/utils/units.ts';
+} from '../src/shared/units.ts';
 
 test('writeMigratedStorageKey writes value under primary key and deletes legacy key', () => {
   resetTestEnvironment();

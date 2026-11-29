@@ -4,35 +4,47 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
-import { Navbar } from './components/Navbar';
-import { LiveCockpitLogger } from './components/LiveCockpitLogger';
-import { LandingView } from './components/LandingView';
-import { CalloutBanner } from './components/CalloutBanner';
+import { Navbar } from './app/Navbar';
+import { LiveCockpitLogger } from './features/cockpit/LiveCockpitLogger';
+import { LandingView } from './features/onboarding/LandingView';
+import { CalloutBanner } from './features/crew/CalloutBanner';
 
-const CrewDashboard = lazy(() => import('./components/CrewDashboard').then(m => ({ default: m.CrewDashboard })));
-const FaqAndArchitecture = lazy(() => import('./components/FaqAndArchitecture').then(m => ({ default: m.FaqAndArchitecture })));
-import { ErrorBoundary } from './components/ErrorBoundary';
-import { AppSecondaryNav } from './components/app/AppSecondaryNav';
-import { AppAnalysisView } from './components/app/AppAnalysisView';
-import { AppModalHost } from './components/app/AppModalHost';
+const CrewDashboard = lazy(() => import('./features/crew/CrewDashboard').then(m => ({ default: m.CrewDashboard })));
+const FaqAndArchitecture = lazy(() => import('./features/onboarding/FaqAndArchitecture').then(m => ({ default: m.FaqAndArchitecture })));
+import { ErrorBoundary } from './app/ErrorBoundary';
+import { AppSecondaryNav } from './app/AppSecondaryNav';
+import { AppAnalysisView } from './app/AppAnalysisView';
+import { AppModalHost } from './app/AppModalHost';
 import {
   getRiderProfile,
   BackgroundTrackingMode,
   getBackgroundTrackingMode,
   hasCompletedPermissionsSetup,
-} from './utils/riderProfile';
-import { readMigratedStorageKey, writeMigratedStorageKey } from './utils/units';
-import { crashDetector, CrashEvent } from './utils/crashDetection';
-import { useGroupRide } from './hooks/useGroupRide';
-import { useGPS } from './hooks/useGPS';
-import { parseGPX } from './utils/gpxParser';
-import { exportAnalysisToGPX, exportPointsToGPX } from './utils/gpxExporter';
-import { triggerHaptic } from './utils/audioChimes';
-import { startNativeRadarKeepAlive, stopNativeRadarKeepAlive, addNativeCrashListener, getNativeLastSharedText, clearNativeLastSharedText, addNativeSharedTextListener } from './utils/nativeKeepAlive';
-import { InAppBrowserBanner } from './components/InAppBrowserBanner';
-import { saveRideToGarage, updateGarageRide } from './utils/storage';
-import { runConvoyWatchdog, triggerConvoyRollCall, resetConvoyWatchdog } from './utils/convoyWatchdog';
-import { RideAnalysis, PitStop, TrackPoint, AppTheme, UnitSystem } from './types';
+} from './features/garage/riderProfile';
+import { readMigratedStorageKey, writeMigratedStorageKey } from './shared/units';
+import { crashDetector, CrashEvent } from './features/cockpit/crashDetection';
+import { useGroupRide } from './features/crew/useGroupRide';
+import { useGPS } from './features/cockpit/useGPS';
+import { parseGPX } from './features/routes/gpxParser';
+import { exportAnalysisToGPX, exportPointsToGPX } from './features/routes/gpxExporter';
+import { triggerHaptic } from './platform/audioChimes';
+import {
+  startNativeRadarKeepAlive,
+  stopNativeRadarKeepAlive,
+  addNativeCrashListener,
+  getNativeLastSharedText,
+  clearNativeLastSharedText,
+  addNativeSharedTextListener,
+  setNativeShowWhenLocked,
+  addNativeHardwareTriggerListener,
+  addNativeAutomationListener,
+  getPendingNativeAutomationAction,
+} from './platform/nativeKeepAlive';
+import { getShowOverLockScreenPref, getHardwareAutoTriggerPref } from './platform/speedVolume';
+import { saveRideToGarage, updateGarageRide } from './features/garage/storage';
+import { restorePersistentVaultOnBoot } from './features/garage/persistentVault';
+import { runConvoyWatchdog, triggerConvoyRollCall, resetConvoyWatchdog } from './features/crew/convoyWatchdog';
+import { RideAnalysis, PitStop, TrackPoint, AppTheme, UnitSystem } from './shared/types';
 import { AlertTriangle, X } from 'lucide-react';
 
 export type AppTab = 'home' | 'analysis' | 'cockpit' | 'crew' | 'faq';
@@ -157,6 +169,11 @@ export default function App() {
   const [isGoogleMapsModalOpen, setIsGoogleMapsModalOpen] = useState<boolean>(false);
   const [sharedIntentText, setSharedIntentText] = useState<string | null>(null);
   const [backgroundMode, setBackgroundMode] = useState<BackgroundTrackingMode>(getBackgroundTrackingMode);
+  const [hardwarePrompt, setHardwarePrompt] = useState<{
+    mode: 'start' | 'stop';
+    title: string;
+    subtitle: string;
+  } | null>(null);
 
   // Ordered LIFO modal stack so browser / Android Back closes only the topmost active modal
   const modalStackRef = useRef<Array<{ key: string; close: () => void }>>([]);
@@ -290,7 +307,6 @@ export default function App() {
   const [currentRideId, setCurrentRideId] = useState<string | null>(null);
   const [analysisSubTab, setAnalysisSubTab] = useState<AnalysisSubTab>('map');
   const [focusedCoordinate, setFocusedCoordinate] = useState<{ lat: number; lon: number; label?: string } | null>(null);
-  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
   const [crashModalEvent, setCrashModalEvent] = useState<CrashEvent | null>(null);
 
   // High-G Impact & Crash Detection Listener (DOM WebView sensors + Native Android Foreground Accelerometer)
@@ -475,6 +491,21 @@ export default function App() {
     };
   }, []);
 
+  // Auto-restore local rides & profile from surviving APK vault after fresh install
+  useEffect(() => {
+    let active = true;
+    restorePersistentVaultOnBoot()
+      .then((res) => {
+        if (!active) return;
+        if (res.restoredRides > 0) {
+          setSessionNotice(`Restored ${res.restoredRides} saved ride${res.restoredRides === 1 ? '' : 's'} from local backup.`);
+          setTimeout(() => setSessionNotice(null), 5000);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   // Background Tracking Mode Visibility Watcher (Gracefully halts background GPS service if user chose stop_on_exit)
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -606,31 +637,9 @@ export default function App() {
     groupRide.broadcastActiveRoute,
   ]);
 
-  const globalFileInputRef = useRef<HTMLInputElement>(null);
-
-  // Capture PWA install prompt for 1-tap installation
-  useEffect(() => {
-    const handleBeforeInstall = (e: any) => {
-      e.preventDefault();
-      setDeferredInstallPrompt(e);
-    };
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
-  }, []);
-
   const handleOpenDownloadApp = () => {
     setIsDownloadModalOpen(true);
     triggerHaptic(20);
-  };
-
-  const handleTriggerPwaInstall = async () => {
-    if (deferredInstallPrompt) {
-      deferredInstallPrompt.prompt();
-      const { outcome } = await deferredInstallPrompt.userChoice;
-      if (outcome === 'accepted') {
-        setDeferredInstallPrompt(null);
-      }
-    }
   };
 
   // Global keyboard shortcut: Press D to toggle full diagnostics modal
@@ -666,7 +675,7 @@ export default function App() {
       let dataToParse = gpxData;
       let sampleName = name;
       if (!dataToParse) {
-        const sampleMod = await import('./data/sampleRide');
+        const sampleMod = await import('./shared/sampleRide');
         dataToParse = sampleMod.SAMPLE_GPX_DATA;
         sampleName = sampleName || sampleMod.SAMPLE_GPX_NAME;
       }
@@ -852,9 +861,70 @@ export default function App() {
     handleLiveRideRecorded(gpxString, true);
   }, [controls, gps.totalDistanceMeters, gps.markedWaypoints, handleLiveRideRecorded]);
 
-  const triggerUploadClick = () => {
-    globalFileInputRef.current?.click();
-  };
+  // Apply Show-Over-Lockscreen preference & bind Hardware Trigger / Automation Listeners
+  useEffect(() => {
+    setNativeShowWhenLocked(getShowOverLockScreenPref()).catch(() => {});
+
+    let cancelled = false;
+    let cleanupHardware: (() => void) | null = null;
+    let cleanupAutomation: (() => void) | null = null;
+
+    addNativeHardwareTriggerListener((ev) => {
+      if (cancelled || !getHardwareAutoTriggerPref()) return;
+      const label = ev.label || (ev.kind === 'bluetooth' ? 'Bluetooth Helmet' : 'Bike Charger');
+      if (ev.connected && !isRecordingLive) {
+        setHardwarePrompt({
+          mode: 'start',
+          title: `${label} Connected`,
+          subtitle: 'Ready to start live GPS cockpit ride?',
+        });
+      } else if (!ev.connected && isRecordingLive) {
+        setHardwarePrompt({
+          mode: 'stop',
+          title: `${label} Disconnected`,
+          subtitle: 'Finish and save this ride to your Garage?',
+        });
+      }
+    }).then((unsub) => {
+      if (cancelled) unsub();
+      else cleanupHardware = unsub;
+    });
+
+    const handleAutomationAction = (action: string) => {
+      if (cancelled) return;
+      if (action === 'com.throttlelog.app.ACTION_START_RIDE') {
+        if (!isRecordingLive) {
+          controls.startNewRecording();
+          setIsRecordingLive(true);
+        }
+        setCurrentTab('cockpit');
+      } else if (action === 'com.throttlelog.app.ACTION_STOP_RIDE') {
+        if (isRecordingLive) {
+          handleStopAndSaveRecording();
+        }
+      } else if (action === 'com.throttlelog.app.ACTION_SOS_CANCEL') {
+        handleCancelCrashSos();
+        if (groupRide.isOnRadar) groupRide.cancelSos();
+      } else if (action === 'com.throttlelog.app.ACTION_PTT_TRIGGER') {
+        setCurrentTab('cockpit');
+      }
+    };
+
+    getPendingNativeAutomationAction().then((pending) => {
+      if (pending) handleAutomationAction(pending);
+    }).catch(() => {});
+
+    addNativeAutomationListener(handleAutomationAction).then((unsub) => {
+      if (cancelled) unsub();
+      else cleanupAutomation = unsub;
+    });
+
+    return () => {
+      cancelled = true;
+      if (cleanupHardware) cleanupHardware();
+      if (cleanupAutomation) cleanupAutomation();
+    };
+  }, [isRecordingLive, controls, groupRide, setCurrentTab, handleStopAndSaveRecording, handleCancelCrashSos]);
 
   const handleSaveActiveToGarage = () => {
     if (!analysis) return;
@@ -1029,39 +1099,12 @@ export default function App() {
       ? 'h-[100dvh] w-screen overflow-hidden flex flex-col m-0 p-0'
       : 'min-h-[100dvh] flex flex-col pb-16 landscape:pb-1'
       } ${theme === 'light' ? 'bg-slate-100 text-slate-900' : 'bg-[#080c10] text-[#e2e8f0]'}`}>
-      {/* Hidden Global File Input for Navbar Upload Action */}
-      <input
-        type="file"
-        ref={globalFileInputRef}
-        accept=".gpx,application/gpx+xml,text/xml"
-        className="hidden"
-        onChange={e => {
-          const file = e.target.files?.[0];
-          // Reset value so re-selecting the same GPX file still triggers onChange
-          e.target.value = '';
-          if (file) {
-            const reader = new FileReader();
-            reader.onload = ev => {
-              const content = ev.target?.result;
-              if (typeof content === 'string') {
-                handleFileLoaded(content, file.name.replace(/\.[^/.]+$/, ''));
-              }
-            };
-            reader.onerror = () => {
-              setErrorMessage(`Failed to read GPX file "${file.name}". Please check storage permissions and try again.`);
-            };
-            reader.readAsText(file);
-          }
-        }}
-      />
-
       {/* Navigation - Only shown on secondary views (Cockpit, Analysis, FAQ); Map is clean full-screen */}
       {currentTab !== 'crew' && (
         <Navbar
           currentTab={currentTab}
           setCurrentTab={setCurrentTab}
           onHomeClick={() => setCurrentTab('home')}
-          onUploadClick={triggerUploadClick}
           groupRideConnected={groupRide.isConnected && groupRide.isOnRadar}
           isRecordingLive={isRecordingLive}
           hasActiveRide={!!analysis}
@@ -1069,9 +1112,6 @@ export default function App() {
           onOpenSettings={() => setIsProfileModalOpen(true)}
         />
       )}
-
-      {/* In-App Browser Helper Banner (surfaced on non-map views so map top bar stays clear) */}
-      {currentTab !== 'crew' && <InAppBrowserBanner />}
 
       {/* Global Fixed Safe-Area Alert Stack (never hidden under status bar or Navbar) */}
       {(convoyAlert || errorMessage) && (
@@ -1167,6 +1207,52 @@ export default function App() {
         </div>
       )}
 
+      {/* Helmet / Charger Hardware Auto-Trigger 1-Tap Prompt */}
+      {hardwarePrompt && !sessionNotice && (
+        <div
+          style={{
+            left: 'max(0.75rem, var(--safe-left, 0px))',
+            right: 'max(0.75rem, var(--safe-right, 0px))',
+          }}
+          className={`fixed z-[75] pointer-events-none flex justify-center bottom-[calc(var(--safe-bottom,0px)+4.65rem)] md:bottom-5 landscape:bottom-3 ${currentTab !== 'crew' ? 'landscape:pl-14' : ''
+            }`}
+        >
+          <div className={`pointer-events-auto w-full max-w-md px-3.5 py-2.5 border text-xs font-sans rounded-2xl flex items-center justify-between gap-2.5 shadow-2xl backdrop-blur-md animate-in slide-in-from-bottom-2 duration-200 ${theme === 'light'
+            ? 'bg-emerald-50/95 border-emerald-300 text-emerald-950'
+            : 'bg-[#0d131a]/95 border-emerald-500/50 text-white'
+            }`}>
+            <div className="min-w-0 flex-1">
+              <div className="font-black truncate">{hardwarePrompt.title}</div>
+              <div className="text-[11px] opacity-80 truncate">{hardwarePrompt.subtitle}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(35);
+                if (hardwarePrompt.mode === 'start') {
+                  handleStartRecording();
+                  setCurrentTab('cockpit');
+                } else {
+                  handleStopAndSaveRecording();
+                }
+                setHardwarePrompt(null);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs cursor-pointer shrink-0"
+            >
+              {hardwarePrompt.mode === 'start' ? 'Start Ride' : 'Stop & Save'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setHardwarePrompt(null)}
+              aria-label="Dismiss hardware prompt"
+              className="p-1 text-slate-400 hover:text-white cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Global Callout Flash Banner for secondary tabs */}
       {currentTab !== 'crew' && (
         <CalloutBanner
@@ -1227,7 +1313,6 @@ export default function App() {
               }}
               onOpenCrew={() => setCurrentTab('crew')}
               onOpenGoogleMaps={() => setIsGoogleMapsModalOpen(true)}
-              onTriggerUpload={triggerUploadClick}
               theme={theme}
               unitSystem={unitSystem}
               activeRideName={analysis ? analysis.name : null}
@@ -1264,7 +1349,6 @@ export default function App() {
             onSetFocusedCoordinate={setFocusedCoordinate}
             onOpenGarage={() => setIsGarageOpen(true)}
             onFileLoaded={handleFileLoaded}
-            onTriggerUpload={triggerUploadClick}
             onLoadSample={handleLoadSample}
             onCloseTrack={handleCloseTrack}
             onOpenEditName={() => setIsRideNameEditorOpen(true)}
@@ -1418,7 +1502,6 @@ export default function App() {
         isProfileModalOpen={isProfileModalOpen}
         isGoogleMapsModalOpen={isGoogleMapsModalOpen}
         crashModalEvent={crashModalEvent}
-        deferredInstallPrompt={deferredInstallPrompt}
         sharedIntentText={sharedIntentText}
         backgroundMode={backgroundMode}
         riderName={groupRide.riderName}
@@ -1462,7 +1545,6 @@ export default function App() {
         onSetFocusedCoordinate={setFocusedCoordinate}
         onSetAnalysisSubTab={setAnalysisSubTab}
         onSetScrubIndex={setScrubIndex}
-        onTriggerPwaInstall={handleTriggerPwaInstall}
         onCancelCrashSos={handleCancelCrashSos}
         onConfirmCrashSos={handleConfirmCrashSos}
         onSaveRiderProfile={(name, bike, color) => groupRide.updateRiderName(name, bike, color)}

@@ -74,6 +74,11 @@ public class MainActivity extends BridgeActivity {
 
     private void handleIncomingIntent(Intent intent, boolean notifyActive) {
         if (intent == null) return;
+        String autoAction = intent.getStringExtra("throttlelog_automation_action");
+        if (autoAction != null && !autoAction.isEmpty()) {
+            intent.removeExtra("throttlelog_automation_action");
+            ThrottleLogNativePlugin.deliverAutomationAction(autoAction);
+        }
         if (intent.getBooleanExtra("throttlelog_consumed", false)) {
             return;
         }

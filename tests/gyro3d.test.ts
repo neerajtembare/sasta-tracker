@@ -10,9 +10,11 @@ import {
   loadSavedCalibration,
   clearSavedCalibration,
   calculate3DOrientation,
+  detectPhysicalMountPose,
+  AutoMountCalibrator,
   computeGpsCentrifugalLeanDeg,
   blendGpsCentrifugalLean,
-} from '../src/utils/gyro3d.ts';
+} from '../src/features/cockpit/gyro3d.ts';
 
 test('getScreenGravityVector returns unit vector across all screen angles', () => {
   for (const angle of [0, 90, 180, 270]) {
@@ -68,4 +70,55 @@ test('computeGpsCentrifugalLeanDeg & blendGpsCentrifugalLean handle thresholds a
   const blended = blendGpsCentrifugalLean(30, 54, 30, 2.0);
   assert.ok(!Number.isNaN(blended) && blended >= 24 && blended <= 30, `Got ${blended}`);
   assert.equal(blendGpsCentrifugalLean(17, 5, 30, 1.0), 17);
+});
+
+test('AutoMountCalibrator detects all 4 mount poses (upright, inverted, both landscape orientations) & preserves lean sign', () => {
+  resetTestEnvironment();
+  clearSavedCalibration();
+
+  // Landscape Left vs Landscape Right gravity vectors
+  assert.equal(detectPhysicalMountPose(getScreenGravityVector(60, 0, 0)), 'portrait-upright');
+  assert.equal(detectPhysicalMountPose(getScreenGravityVector(60, 0, 180)), 'portrait-inverted');
+  assert.equal(detectPhysicalMountPose({ x: -0.866, y: 0, z: 0.5 }), 'landscape-left');
+  assert.equal(detectPhysicalMountPose({ x: 0.866, y: 0, z: 0.5 }), 'landscape-right');
+
+  // Auto calibration must ignore sharp cornering, then converge during 2s calm straight cruise
+  const calibrator = new AutoMountCalibrator();
+  let cal = null;
+  for (let i = 0; i < 6; i++) {
+    cal = calibrator.pushSample({
+      beta: 0,
+      gamma: -60,
+      screenAngle: 90,
+      totalRotRateDegSec: 25,
+      speedKmh: 50,
+      headingDeltaDeg: 14,
+      nowMs: 1000 + i * 250,
+    }, null);
+    assert.equal(cal, null);
+  }
+
+  for (let i = 0; i < 10; i++) {
+    const nextCal = calibrator.pushSample({
+      beta: 0,
+      gamma: -60,
+      screenAngle: 90,
+      totalRotRateDegSec: 1.2,
+      speedKmh: 55,
+      headingDeltaDeg: 0.5,
+      nowMs: 3000 + i * 220,
+    }, cal);
+    if (nextCal) cal = nextCal;
+  }
+  assert.ok(cal !== null, 'Expected AutoMountCalibrator to lock horizontal landscape mount automatically');
+  assert.equal(cal?.source, 'auto');
+
+  // Same horizontal calibration with rotated screen vs locked screen preserves exact +/- symmetry
+  const landscapeRightCal = createZeroCalibration(0, 60, 0, 0, 'auto', false); // gravity along +X (landscape-right)
+  assert.equal(landscapeRightCal.detectedPose, 'landscape-right');
+  const leanToRiderRight = calculate3DOrientation(25, 60, 0, landscapeRightCal, 'auto');
+  const leanToRiderLeft = calculate3DOrientation(-25, 60, 0, landscapeRightCal, 'auto');
+  assert.equal(leanToRiderLeft.leanAngle, -leanToRiderRight.leanAngle);
+  assert.ok(Math.abs(leanToRiderRight.leanAngle) >= 15);
+  clearSavedCalibration();
 });

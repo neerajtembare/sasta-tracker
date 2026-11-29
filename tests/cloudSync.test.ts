@@ -4,8 +4,8 @@ import { installDomShim, resetTestEnvironment } from './domShim.ts';
 
 installDomShim();
 
-import { saveRideToGarage, clearAllGarageRides, getGarageRides } from '../src/utils/storage.ts';
-import { pushGarageToGist, mergeCloudAndLocalRides, pullGarageFromGist } from '../src/utils/cloudSync.ts';
+import { saveRideToGarage, clearAllGarageRides, getGarageRides } from '../src/features/garage/storage.ts';
+import { pushGarageToGist, mergeCloudAndLocalRides, pullGarageFromGist } from '../src/features/garage/cloudSync.ts';
 
 test('mergeCloudAndLocalRides preserves remote-only rides and prefers local on overlapping IDs', () => {
   const local = [

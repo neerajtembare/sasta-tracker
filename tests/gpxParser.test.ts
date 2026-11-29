@@ -10,8 +10,8 @@ import {
   calculateHysteresisElevation,
   parseGPX,
   guessActivity,
-} from '../src/utils/gpxParser.ts';
-import { exportAnalysisToGPX } from '../src/utils/gpxExporter.ts';
+} from '../src/features/routes/gpxParser.ts';
+import { exportAnalysisToGPX } from '../src/features/routes/gpxExporter.ts';
 
 test('haversineDistance and calculateForwardBearing compute expected geometry', () => {
   // ~111.19 km per degree latitude

@@ -19,7 +19,6 @@ import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
-import android.net.NetworkRequest;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -535,14 +534,7 @@ public class ThrottleLogNativePlugin extends Plugin {
                 }
             };
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                connectivityManager.registerDefaultNetworkCallback(networkCallback);
-            } else {
-                NetworkRequest req = new NetworkRequest.Builder()
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    .build();
-                connectivityManager.registerNetworkCallback(req, networkCallback);
-            }
+            connectivityManager.registerDefaultNetworkCallback(networkCallback);
         } catch (Exception e) {
             android.util.Log.w("ThrottleLogNative", "NetworkCallback registration failed: " + e.getMessage());
         }

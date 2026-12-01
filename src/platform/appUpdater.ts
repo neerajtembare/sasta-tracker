@@ -5,7 +5,7 @@
  * to 1-tap download and update their APK in-place without losing saved rides or garage logs.
  */
 
-export const CURRENT_APP_VERSION = '1.5.1';
+export const CURRENT_APP_VERSION = '1.5.2';
 export const GITHUB_REPO = 'neerajtembare/sasta-tracker';
 export const DIRECT_APK_DOWNLOAD_URL = `https://github.com/${GITHUB_REPO}/releases/latest/download/throttlelog.apk`;
 export const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases/latest`;

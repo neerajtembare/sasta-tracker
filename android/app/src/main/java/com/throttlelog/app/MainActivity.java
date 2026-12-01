@@ -5,6 +5,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -48,6 +49,18 @@ public class MainActivity extends BridgeActivity {
             });
             ViewCompat.requestApplyInsets(rootView);
         } catch (Exception ignored) {}
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (getBridge() != null && getBridge().getWebView() != null && getBridge().getWebView().canGoBack()) {
+                    getBridge().getWebView().goBack();
+                } else {
+                    // Keep app and ride tracking alive in background instead of destroying Activity
+                    moveTaskToBack(true);
+                }
+            }
+        });
     }
 
     private void injectNativeSafeAreaInsets() {
@@ -133,16 +146,6 @@ public class MainActivity extends BridgeActivity {
                 ViewCompat.requestApplyInsets(rootView);
                 injectNativeSafeAreaInsets();
             } catch (Exception ignored) {}
-        }
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (getBridge() != null && getBridge().getWebView() != null && getBridge().getWebView().canGoBack()) {
-            getBridge().getWebView().goBack();
-        } else {
-            // Keep app and ride tracking alive in background instead of destroying Activity
-            moveTaskToBack(true);
         }
     }
 }

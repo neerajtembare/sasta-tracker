@@ -81,7 +81,7 @@ export const StopEditorModal: React.FC<StopEditorModalProps> = ({
     e.preventDefault();
 
     const stop: PitStop = {
-      id: stopToEdit ? stopToEdit.id : `stop-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+      id: stopToEdit ? stopToEdit.id : `stop-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       category,
       name: name.trim() || 'Quick Stop',
       notes: notes.trim() || undefined,

@@ -711,7 +711,7 @@ export default function App() {
     }
   };
 
-  const handleFileLoaded = (xmlText: string, fileName: string, rideId?: string) => {
+  const handleFileLoaded = (xmlText: string, fileName?: string, rideId?: string | null) => {
     try {
       const parsed = parseGPX(xmlText);
       parsed.name = fileName || 'Uploaded Ride Track';

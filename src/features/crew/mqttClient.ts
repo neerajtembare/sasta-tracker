@@ -397,7 +397,7 @@ export class SimpleMqttClient {
         }, 6000);
         const packet = encodeMqttConnectPacket(this.clientId, this.keepAlive, this.will);
         try {
-          socket.send(packet);
+          socket.send(new Uint8Array(packet));
         } catch {}
       };
 

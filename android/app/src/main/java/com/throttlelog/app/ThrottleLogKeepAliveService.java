@@ -86,9 +86,7 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
                 if (isStationaryFix && ageMs >= 1600L && ageMs <= GPS_STALE_CUTOFF_MS) {
                     Location refreshed = new Location(fix);
                     refreshed.setTime(System.currentTimeMillis());
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-                        refreshed.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
-                    }
+                    refreshed.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
                     // Repeat stationary fixes with 0 speed so cockpit age stays fresh without faking stops while moving
                     if (refreshed.hasSpeed()) {
                         refreshed.setSpeed(0f);
@@ -487,11 +485,7 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
         }
         locationCallback = null;
         crashCallback = null;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE);
-        } else {
-            stopForeground(true);
-        }
+        stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }
 

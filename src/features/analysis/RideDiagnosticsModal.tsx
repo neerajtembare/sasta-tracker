@@ -63,14 +63,10 @@ export const RideDiagnosticsModal: React.FC<RideDiagnosticsModalProps> = ({
   };
 
   const handleCopy = (text: string, id: string) => {
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
-      } else {
-        fallbackCopy(text);
-      }
-    } catch {
-      fallbackCopy(text);
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch((e) => {
+        console.warn('Clipboard copy failed:', e);
+      });
     }
 
     if (id === 'summary') {
@@ -79,21 +75,6 @@ export const RideDiagnosticsModal: React.FC<RideDiagnosticsModalProps> = ({
     } else {
       setCopiedCoords(id);
       setTimeout(() => setCopiedCoords(null), 2000);
-    }
-  };
-
-  const fallbackCopy = (text: string) => {
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-    } catch (e) {
-      console.warn('Fallback copy error:', e);
     }
   };
   const startPt = analysis.points[0];

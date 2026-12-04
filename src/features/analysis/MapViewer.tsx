@@ -28,7 +28,6 @@ interface MapViewerProps {
   onEditStop?: (stop: PitStop) => void;
   focusedCoordinate?: { lat: number; lon: number; label?: string } | null;
   theme?: AppTheme;
-  onOpenDiagnostics?: () => void;
   groupMembers?: GroupMemberInfo[];
 }
 
@@ -39,7 +38,6 @@ export const MapViewer: React.FC<MapViewerProps> = ({
   onEditStop,
   focusedCoordinate,
   theme = 'dark',
-  onOpenDiagnostics,
   groupMembers,
 }) => {
   const isLight = theme === 'light';
@@ -70,7 +68,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
   const [isLayersOpen, setIsLayersOpen] = useState(false);
   // Default pit stops to TRUE so riders immediately see and can click/edit stops
   const [showPitStops, setShowPitStops] = useState(true);
-  const [showPointDots] = useState(false);
+  const [showPointDots, setShowPointDots] = useState(false);
   const [showMilestones, setShowMilestones] = useState(false);
   const [showHeatmapLegend, setShowHeatmapLegend] = useState(true);
 
@@ -367,7 +365,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activePoints.length, onScrubChange, onOpenDiagnostics]);
+  }, [activePoints.length, onScrubChange]);
 
   // Initialize and update base Leaflet Map
   useEffect(() => {
@@ -623,12 +621,14 @@ export const MapViewer: React.FC<MapViewerProps> = ({
       });
     }
 
-    // 2. Clickable GPS Point Dots (optional)
-    if (showPointDots && pts.length < 600) {
-      pts.forEach((pt, idx) => {
+    // 2. Clickable GPS Point Dots (optional breadcrumbs)
+    if (showPointDots && pts.length > 0) {
+      const dotStep = Math.max(1, Math.ceil(pts.length / 400));
+      for (let idx = 0; idx < pts.length; idx += dotStep) {
+        const pt = pts[idx];
         const dotColor = getSpeedColor(pt.speedKmh, maxKmh);
         const dot = L.circleMarker([pt.lat, pt.lon], {
-          radius: 3,
+          radius: 3.5,
           color: isLight ? '#ffffff' : '#090c0a',
           weight: 1,
           fillColor: dotColor,
@@ -639,7 +639,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
         dot.on('click', () => {
           onScrubChange(idx);
         });
-      });
+      }
     }
 
     // 4. Dynamic Traveled Polyline Overlay (preserved across stop/milestone/style updates)
@@ -1003,6 +1003,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
           isLayersOpen={isLayersOpen}
           showMilestones={showMilestones}
           showHeatmapLegend={showHeatmapLegend}
+          showPointDots={showPointDots}
           routeMode={routeMode}
           lowThreshKmh={lowThreshKmh}
           highThreshKmh={highThreshKmh}
@@ -1013,6 +1014,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
           }}
           onToggleMilestones={() => setShowMilestones(prev => !prev)}
           onToggleHeatmapLegend={() => setShowHeatmapLegend(prev => !prev)}
+          onTogglePointDots={() => setShowPointDots(prev => !prev)}
           onHideHeatmapLegend={() => setShowHeatmapLegend(false)}
           onZoomIn={() => mapInstanceRef.current?.zoomIn()}
           onZoomOut={() => mapInstanceRef.current?.zoomOut()}

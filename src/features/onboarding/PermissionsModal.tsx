@@ -465,7 +465,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                   <CheckCircle2 className="w-3.5 h-3.5" /> Active
                 </span>
               ) : (
-                <span className={isLight ? 'text-slate-500' : 'text-slate-400'}>Ready</span>
+                <span className={`px-2 py-0.5 rounded-lg border ${isLight ? 'bg-slate-100 border-slate-200 text-slate-600' : 'bg-slate-800/70 border-slate-700 text-slate-300'}`}>Auto</span>
               )}
             </div>
           </div>

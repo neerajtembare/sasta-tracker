@@ -1,5 +1,5 @@
 import React, { useRef, useMemo } from 'react';
-import { RideAnalysis, AppTheme, UnitSystem } from '../../shared/types';
+import { RideAnalysis, AppTheme } from '../../shared/types';
 import { Mountain, Zap, MoveHorizontal } from 'lucide-react';
 
 interface TelemetryChartsProps {
@@ -7,7 +7,6 @@ interface TelemetryChartsProps {
   scrubIndex: number | null;
   onScrubChange: (index: number | null) => void;
   theme?: AppTheme;
-  unitSystem?: UnitSystem;
 }
 
 export const TelemetryCharts: React.FC<TelemetryChartsProps> = ({

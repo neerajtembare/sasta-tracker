@@ -18,6 +18,11 @@ import {
   escapeHtml,
   sanitizeHexColor,
   sanitizeCssIdentifier,
+  convertSpeed,
+  convertDistance,
+  convertElevation,
+  formatSpeed,
+  formatDistance,
 } from '../src/shared/units.ts';
 
 test('writeMigratedStorageKey writes value under primary key and deletes legacy key', () => {
@@ -108,4 +113,18 @@ test('HTML, hex color, and CSS identifier sanitizers neutralize injection payloa
   assert.equal(sanitizeCssIdentifier('rider_1-abc'), 'rider_1-abc');
   assert.equal(sanitizeCssIdentifier('bad" onclick="x()', 'peer'), 'badonclickx');
   assert.equal(sanitizeCssIdentifier('""<>', 'peer'), 'peer');
+});
+
+test('unit helpers support both metric default and imperial conversions accurately', () => {
+  assert.deepEqual(convertSpeed(100, 'metric'), { value: 100, unit: 'km/h' });
+  assert.deepEqual(convertSpeed(100, 'imperial'), { value: 62.1, unit: 'mph' });
+  assert.equal(formatSpeed(100, 'imperial', 0), '62 mph');
+
+  assert.deepEqual(convertDistance(10, 'metric'), { value: 10, unit: 'km' });
+  assert.deepEqual(convertDistance(10, 'imperial'), { value: 6.2, unit: 'mi' });
+  assert.equal(formatDistance(10, 'imperial', 1), '6.2 mi');
+
+  assert.deepEqual(convertElevation(100, 'metric'), { value: 100, unit: 'm' });
+  assert.deepEqual(convertElevation(100, 'imperial'), { value: 328, unit: 'ft' });
+  assert.deepEqual(convertElevation(null, 'imperial'), { value: null, unit: 'ft' });
 });

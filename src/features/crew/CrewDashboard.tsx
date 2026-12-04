@@ -7,8 +7,9 @@ import {
   CrewNotification 
 } from './useGroupRide';
 import { triggerHaptic } from '../../platform/audioChimes';
+import { speakAlert } from '../../platform/tts';
 import { acquireScreenWakeLock, releaseScreenWakeLock } from '../../platform/nativeKeepAlive';
-import { readMigratedStorageKey, writeMigratedStorageKey, removeMigratedStorageKey, formatDurationSummary } from '../../shared/units';
+import { readMigratedStorageKey, writeMigratedStorageKey, removeMigratedStorageKey, formatDurationSummary, convertDistance, convertSpeed } from '../../shared/units';
 import { getRiderProfile } from '../garage/riderProfile';
 import { CrewLiveMap, MapLayerType } from './CrewLiveMap';
 import { TopMapCapsule } from './TopMapCapsule';
@@ -16,7 +17,7 @@ import { ConvoyBottomStrip } from './ConvoyBottomStrip';
 import { AppDrawer } from './AppDrawer';
 import { CalloutBanner } from './CalloutBanner';
 import { RiderCallout, CalloutPreset } from '../../platform/callouts';
-import { MapPin, ShieldOff, Flag, X, Bike, BarChart3 } from 'lucide-react';
+import { MapPin, Flag, X, Bike, BarChart3 } from 'lucide-react';
 
 export interface FinishedRideSummary {
   distanceKm: number;
@@ -80,6 +81,8 @@ interface CrewDashboardProps {
   mountMode?: 'handlebar' | 'pocket';
   onGoToDashboard?: () => void;
   onOpenProfile?: () => void;
+  onOpenGoogleMapsImport?: () => void;
+  onOpenFaq?: () => void;
 }
 
 export const CrewDashboard: React.FC<CrewDashboardProps> = ({
@@ -132,6 +135,8 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
   mountMode = 'handlebar',
   onGoToDashboard,
   onOpenProfile,
+  onOpenGoogleMapsImport,
+  onOpenFaq,
 }) => {
   // Auto-acquire shared Screen WakeLock lease while riding on live map (disabled in Pocket mode)
   useEffect(() => {
@@ -173,8 +178,9 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
     return () => window.removeEventListener('throttlelog-hud-prefs', syncPrefs);
   }, []);
 
-  // Selected Rider for focused tracking
+  // Selected Rider for focused tracking & expandable convoy drawer
   const [focusedRiderId, setFocusedRiderId] = useState<string | null>(null);
+  const [isConvoyExpanded, setIsConvoyExpanded] = useState(false);
 
   // Active Trailing Rider Mode (draws live vector guidance polyline & HUD to followed rider)
   const [trailedRiderId, setTrailedRiderId] = useState<string | null>(() => {
@@ -182,6 +188,7 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
   });
 
   const handleTrailRider = (targetId: string | null) => {
+    const prevId = trailedRiderId;
     setTrailedRiderId(targetId);
     try {
       if (targetId) {
@@ -190,6 +197,17 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
         removeMigratedStorageKey('throttlelog_trailed_rider_id', 'sasta_trailed_rider_id');
       }
     } catch {}
+
+    if (targetId === prevId) return;
+    if (!targetId && prevId) {
+      speakAlert('Stopped trailing rider');
+    } else if (targetId) {
+      const targetMember = members.find(m => m.riderId === targetId);
+      if (targetMember) {
+        const isLead = targetMember.isHost || targetMember.riderId === leaderId;
+        speakAlert(`Now trailing ${isLead ? 'ride leader ' : ''}${targetMember.name}`);
+      }
+    }
   };
 
   // Online Squad Count (excluding self)
@@ -260,13 +278,17 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
           crewNotification={crewNotification}
           onDismissCrewNotification={onDismissCrewNotification}
           focusedRiderId={focusedRiderId}
-          onSelectRider={(id) => setFocusedRiderId(id || null)}
+          onSelectRider={(id) => {
+            setFocusedRiderId(id || null);
+            if (id) setIsConvoyExpanded(false);
+          }}
           activeRoute={activeRoute}
           isOnRadar={isOnRadar}
           externalMapLayer={mapLayer}
           onChangeMapLayer={handleChangeMapLayer}
           onSendCallout={onSendCallout}
           hasActiveCallout={!!activeCallout}
+          isBottomSheetExpanded={isConvoyExpanded}
         />
       </div>
 
@@ -297,10 +319,10 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
       />
 
       {/* ─────────────────────────────────────────────────────────────
-          2C/2D. UNIFIED GPS ERROR & PAUSED STACK (BOTTOM ABOVE STRIP)
+          2C. GPS ERROR NOTICE (Paused state resumes via TopMapCapsule #btn-map-resume-gps)
       ───────────────────────────────────────────────────────────── */}
-      {(gpsError || !isTrackingActive) && (
-        <div 
+      {gpsError && (
+        <div
           style={{
             bottom: 'max(4.4rem, calc(var(--safe-bottom, 0px) + 4.35rem))',
             left: 'max(0.6rem, var(--safe-left, 0px))',
@@ -308,79 +330,39 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
           }}
           className="absolute z-30 pointer-events-none flex flex-col items-start sm:items-center gap-1.5 animate-in slide-in-from-bottom-2 duration-200"
         >
-          {gpsError && (
-            <div className={`pointer-events-auto w-full max-w-md p-3 sm:p-3.5 rounded-2xl border-2 font-sans text-xs shadow-2xl backdrop-blur-md flex items-start gap-2.5 ${
-              theme === 'light'
-                ? 'bg-rose-50/95 border-rose-400 text-rose-950'
-                : 'bg-rose-950/95 border-rose-500 text-white'
-            }`}>
-              <MapPin className={`w-5 h-5 shrink-0 mt-0.5 ${theme === 'light' ? 'text-rose-700' : 'text-rose-400'}`} />
-              <div className="min-w-0 flex-1">
-                <div className={`font-heading font-black text-xs uppercase tracking-wider ${
-                  theme === 'light' ? 'text-rose-700' : 'text-rose-300'
-                }`}>
-                  GPS Location Notice
-                </div>
-                <p className={`text-[11px] font-sans mt-0.5 leading-relaxed ${
-                  theme === 'light' ? 'text-rose-900' : 'text-slate-200'
-                }`}>
-                  {gpsError}
-                </p>
+          <div className={`pointer-events-auto w-full max-w-md p-3 sm:p-3.5 rounded-2xl border-2 font-sans text-xs shadow-2xl backdrop-blur-md flex items-start gap-2.5 ${
+            theme === 'light'
+              ? 'bg-rose-50/95 border-rose-400 text-rose-950'
+              : 'bg-rose-950/95 border-rose-500 text-white'
+          }`}>
+            <MapPin className={`w-5 h-5 shrink-0 mt-0.5 ${theme === 'light' ? 'text-rose-700' : 'text-rose-400'}`} />
+            <div className="min-w-0 flex-1">
+              <div className={`font-heading font-black text-xs uppercase tracking-wider ${
+                theme === 'light' ? 'text-rose-700' : 'text-rose-300'
+              }`}>
+                GPS Location Notice
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(30);
-                  if (onRetryGps) {
-                    onRetryGps();
-                  } else {
-                    onToggleTracking?.(true);
-                  }
-                }}
-                className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs shrink-0 cursor-pointer shadow-md active:scale-95 transition-all"
-              >
-                Retry
-              </button>
+              <p className={`text-[11px] font-sans mt-0.5 leading-relaxed ${
+                theme === 'light' ? 'text-rose-900' : 'text-slate-200'
+              }`}>
+                {gpsError}
+              </p>
             </div>
-          )}
-
-          {!isTrackingActive && (
-            <div className={`pointer-events-auto w-full max-w-md p-2.5 sm:p-3 rounded-2xl border font-sans text-xs shadow-2xl backdrop-blur-md flex items-center justify-between gap-2 ${
-              theme === 'light'
-                ? 'bg-white/95 border-rose-300 text-slate-900'
-                : 'bg-slate-950/95 border-rose-500/50 text-white'
-            }`}>
-              <div className="flex items-center gap-2 min-w-0">
-                <ShieldOff className={`w-4 h-4 shrink-0 ${theme === 'light' ? 'text-rose-700' : 'text-rose-400'}`} />
-                <div className="min-w-0">
-                  <div className={`font-heading font-black text-[11px] uppercase tracking-wider ${
-                    theme === 'light' ? 'text-rose-700' : 'text-rose-300'
-                  }`}>
-                    GPS Tracking Paused
-                  </div>
-                  <p className={`text-[10px] truncate ${
-                    theme === 'light' ? 'text-slate-600' : 'text-slate-400'
-                  }`}>
-                    Location hardware &amp; background tracking stopped.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(30);
-                  if (onToggleTracking) {
-                    onToggleTracking(true);
-                  } else if (onToggleRadar) {
-                    onToggleRadar(true);
-                  }
-                }}
-                className="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shrink-0 cursor-pointer shadow-md active:scale-95 transition-all"
-              >
-                Resume
-              </button>
-            </div>
-          )}
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(30);
+                if (onRetryGps) {
+                  onRetryGps();
+                } else {
+                  onToggleTracking?.(true);
+                }
+              }}
+              className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs shrink-0 cursor-pointer shadow-md active:scale-95 transition-all"
+            >
+              Retry
+            </button>
+          </div>
         </div>
       )}
 
@@ -413,7 +395,10 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
         turnNavigation={turnNavigation}
         onClearActiveRoute={onClearActiveRoute}
         unitSystem={unitSystem}
-        onSelectRider={(id) => setFocusedRiderId(id)}
+        onSelectRider={(id) => {
+          setFocusedRiderId(id || null);
+          setIsConvoyExpanded(false);
+        }}
         onShareWhatsApp={handleShareWhatsApp}
         onSendCallout={onSendCallout}
         onSendVoiceBlast={onSendVoiceBlast}
@@ -421,6 +406,11 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
         onSetSquadLeader={onSetSquadLeader}
         trailedRiderId={trailedRiderId}
         onTrailRider={handleTrailRider}
+        isExpanded={isConvoyExpanded}
+        onExpandedChange={(open) => {
+          setIsConvoyExpanded(open);
+          if (open) setFocusedRiderId(null);
+        }}
         theme={theme}
       />
 
@@ -464,7 +454,10 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
               <div className={`p-2.5 rounded-xl border ${theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-slate-900/80 border-slate-800'}`}>
                 <div className={`text-[10px] font-bold ${theme === 'light' ? 'text-slate-500' : 'text-slate-400'}`}>DISTANCE</div>
                 <div className={`font-black text-base ${theme === 'light' ? 'text-cyan-700' : 'text-cyan-400'}`}>
-                  {`${finishedRideSummary.distanceKm.toFixed(1)} km`}
+                  {(() => {
+                    const dist = convertDistance(finishedRideSummary.distanceKm, unitSystem);
+                    return `${dist.value.toFixed(1)} ${dist.unit}`;
+                  })()}
                 </div>
               </div>
               <div className={`p-2.5 rounded-xl border ${theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-slate-900/80 border-slate-800'}`}>
@@ -476,7 +469,10 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
               <div className={`p-2.5 rounded-xl border ${theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-slate-900/80 border-slate-800'}`}>
                 <div className={`text-[10px] font-bold ${theme === 'light' ? 'text-slate-500' : 'text-slate-400'}`}>TOP SPEED</div>
                 <div className={`font-black text-base ${theme === 'light' ? 'text-amber-700' : 'text-amber-400'}`}>
-                  {`${Math.round(finishedRideSummary.maxSpeedKmh)} km/h`}
+                  {(() => {
+                    const spd = convertSpeed(finishedRideSummary.maxSpeedKmh, unitSystem);
+                    return `${Math.round(spd.value)} ${spd.unit}`;
+                  })()}
                 </div>
               </div>
             </div>
@@ -523,10 +519,10 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
         isOpen={isDrawerOpen}
         onClose={() => setIsDrawerOpen(false)}
         theme={theme}
+        unitSystem={unitSystem}
         riderName={riderName}
         bikeModel={bikeModel}
         myColor={myColor}
-        onShareWhatsApp={handleShareWhatsApp}
         onOpenRides={() => {
           onGoToRides?.();
         }}
@@ -538,6 +534,8 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
         onTriggerRollCall={onTriggerRollCall}
         onOpenDashboard={onGoToDashboard}
         onOpenSettings={onOpenProfile}
+        onOpenRouteImport={onOpenGoogleMapsImport}
+        onOpenFaq={onOpenFaq}
       />
     </div>
   );

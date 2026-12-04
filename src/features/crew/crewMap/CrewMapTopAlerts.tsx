@@ -10,7 +10,6 @@ import {
 import { CrewNotification, GroupMemberInfo, SosAlert } from '../useGroupRide';
 import { triggerHaptic } from '../../../platform/audioChimes';
 import { openGoogleMapsNavigation } from '../../../platform/navigation';
-import { speakAlert } from '../../../platform/tts';
 import {
   ConvoySpreadSummary,
   formatCrewMeters,
@@ -248,7 +247,6 @@ export const CrewMapTopAlerts: React.FC<CrewMapTopAlertsProps> = ({
                 onClick={() => {
                   triggerHaptic(30);
                   onTrailRider?.(null);
-                  speakAlert('Stopped trailing rider');
                 }}
                 className={`p-1.5 rounded-xl border cursor-pointer transition-all active:scale-95 ${isLight
                   ? 'bg-slate-100 hover:bg-rose-50 border-slate-300 hover:border-rose-400 text-slate-600 hover:text-rose-700'
@@ -347,7 +345,6 @@ export const CrewMapTopAlerts: React.FC<CrewMapTopAlertsProps> = ({
           onClick={() => {
             triggerHaptic(30);
             onTrailRider?.(squadLeader.riderId);
-            speakAlert(`Now trailing ride leader ${squadLeader.name}`);
           }}
           className={`pointer-events-auto px-3.5 py-1.5 rounded-full border font-sans text-xs font-black shadow-xl flex items-center gap-1.5 cursor-pointer transition-all active:scale-95 backdrop-blur-md animate-in slide-in-from-top-1 duration-150 telemetry-num ${isLight
             ? 'bg-white/95 hover:bg-amber-50 border-amber-400 text-amber-800'

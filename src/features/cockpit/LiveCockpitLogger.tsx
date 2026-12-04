@@ -365,7 +365,10 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
             <div>
               <div className="font-bold text-sm">Interrupted Ride Detected</div>
               <div className="text-[11px] opacity-85 mt-0.5 font-mono telemetry-num">
-                Saved {controls.recoverableData.points?.length || 0} GPS points ({convertDistance((controls.recoverableData.totalDistanceMeters || 0) / 1000).value.toFixed(1)} km) from your previous ride.
+                {(() => {
+                  const recDist = convertDistance((controls.recoverableData.totalDistanceMeters || 0) / 1000, unitSystem);
+                  return `Saved ${controls.recoverableData.points?.length || 0} GPS points (${recDist.value.toFixed(1)} ${recDist.unit}) from your previous ride.`;
+                })()}
               </div>
             </div>
           </div>
@@ -597,7 +600,7 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
               <div className={`font-mono font-bold text-xs landscape:text-[10px] tracking-widest ${
                 isSunlightMode ? 'text-yellow-400' : isLight ? 'text-cyan-700' : 'text-cyan-400'
               }`}>
-                km/h
+                {currentSpeedConverted.unit}
               </div>
             </div>
 
@@ -608,7 +611,7 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
                   <div className={`text-[9px] font-sans uppercase font-semibold ${subTextColor}`}>DISTANCE</div>
                   <div className={`font-black text-base sm:text-xl landscape:text-base mt-0.5 ${speedTextColor}`}>
                     {distanceConverted.value.toFixed(2)}
-                    <span className={`text-[9px] font-bold ml-1 ${isSunlightMode ? 'text-yellow-400' : isLight ? 'text-cyan-700' : 'text-cyan-400'}`}>km</span>
+                    <span className={`text-[9px] font-bold ml-1 ${isSunlightMode ? 'text-yellow-400' : isLight ? 'text-cyan-700' : 'text-cyan-400'}`}>{distanceConverted.unit}</span>
                   </div>
                 </div>
 
@@ -632,7 +635,7 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
                     isSunlightMode ? 'text-rose-400' : isLight ? 'text-rose-700' : 'text-rose-400'
                   }`}>
                     {maxSpeedConverted.value.toFixed(1)}
-                    <span className="text-[9px] font-bold ml-1 opacity-80">km/h</span>
+                    <span className="text-[9px] font-bold ml-1 opacity-80">{maxSpeedConverted.unit}</span>
                   </div>
                 </div>
               </div>
@@ -644,7 +647,7 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
                 <span className={`flex items-center gap-1 ${subTextColor}`}>
                   <Mountain className={`w-3 h-3 ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`} />
                   <span>Alt:</span>
-                  <strong className={speedTextColor}>{gps.currentAltitude !== null && altitudeConverted.value !== null ? `${altitudeConverted.value.toFixed(0)} m` : '—'}</strong>
+                  <strong className={speedTextColor}>{gps.currentAltitude !== null && altitudeConverted.value !== null ? `${altitudeConverted.value.toFixed(0)} ${altitudeConverted.unit}` : '—'}</strong>
                 </span>
                 <span className={`w-px h-3 ${isLight ? 'bg-slate-300' : 'bg-slate-700/60'}`} />
                 <span className={`flex items-center gap-1 ${subTextColor}`}>
@@ -672,8 +675,6 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
                   isCalibrated={gps.isGyroCalibrated}
                   onTareAngle={controls.handleTareAngle}
                   onResetTare={controls.handleResetTare}
-                  onSetMountMode={controls.setMountMode}
-                  onSetMountOrientation={controls.setMountOrientation}
                   isLight={isLight}
                 />
               </div>
@@ -815,7 +816,7 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
               }`}>
               <div>
                 <span className={`block text-[10px] font-sans ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>DISTANCE</span>
-                <strong className={`text-base ${isLight ? 'text-slate-900' : 'text-white'}`}>{distanceConverted.value.toFixed(2)} km</strong>
+                <strong className={`text-base ${isLight ? 'text-slate-900' : 'text-white'}`}>{distanceConverted.value.toFixed(2)} {distanceConverted.unit}</strong>
               </div>
               <div>
                 <span className={`block text-[10px] font-sans ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>TIME</span>

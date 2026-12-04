@@ -18,7 +18,6 @@ import { restoreVaultFromPickedDocument } from './persistentVault';
 import { 
   FolderArchive, 
   X, 
-  Play, 
   Trash2, 
   Download, 
   Save, 
@@ -642,19 +641,6 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectRide(r.gpxContent, r.name, r.id);
-                        onClose();
-                      }}
-                      className={`text-xs font-sans flex items-center gap-1 pl-1 font-bold cursor-pointer ${
-                        isLight ? 'text-sky-700' : 'text-sky-400'
-                      }`}
-                    >
-                      <span>View</span>
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                    </button>
                   </div>
                 </div>
               ))}

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Check } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { RiderCallout } from '../../platform/callouts';
 import { triggerHaptic } from '../../platform/audioChimes';
 import { AppTheme } from '../../shared/types';
@@ -117,8 +117,8 @@ export const CalloutBanner: React.FC<CalloutBannerProps> = ({
                 triggerHaptic(20);
                 onDismiss();
               }}
-              aria-label="Acknowledge callout"
-              title="Acknowledge callout"
+              aria-label="Acknowledge and dismiss callout"
+              title="Acknowledge and dismiss callout"
               className={`px-2.5 py-1.5 rounded-xl border font-bold text-xs flex items-center gap-1 cursor-pointer transition-all active:scale-95 ${
                 isLight
                   ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
@@ -126,24 +126,7 @@ export const CalloutBanner: React.FC<CalloutBannerProps> = ({
               }`}
             >
               <Check className="w-3.5 h-3.5" />
-              <span className="hidden xs:inline">Roger</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic(20);
-                onDismiss();
-              }}
-              aria-label="Dismiss notification"
-              title="Dismiss notification"
-              className={`p-1.5 rounded-xl cursor-pointer transition-colors ${
-                isLight
-                  ? 'hover:bg-slate-100 text-slate-600 hover:text-slate-900'
-                  : 'hover:bg-white/10 text-slate-400 hover:text-white'
-              }`}
-            >
-              <X className="w-4 h-4" />
+              <span>Roger</span>
             </button>
           </div>
         </div>

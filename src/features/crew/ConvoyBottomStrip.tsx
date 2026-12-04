@@ -59,6 +59,8 @@ interface ConvoyBottomStripProps {
   onSetSquadLeader?: (targetRiderId: string, targetName: string) => void;
   trailedRiderId?: string | null;
   onTrailRider?: (targetRiderId: string | null) => void;
+  isExpanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
   theme?: AppTheme;
   unitSystem?: UnitSystem;
 }
@@ -90,11 +92,21 @@ export const ConvoyBottomStrip: React.FC<ConvoyBottomStripProps> = ({
   onSetSquadLeader,
   trailedRiderId = null,
   onTrailRider,
+  isExpanded: controlledExpanded,
+  onExpandedChange,
   theme = 'dark',
   unitSystem = 'metric',
 }) => {
   const isLight = theme === 'light';
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [internalExpanded, setInternalExpanded] = useState(false);
+  const isExpanded = controlledExpanded !== undefined ? controlledExpanded : internalExpanded;
+  const setIsExpanded = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(isExpanded) : next;
+    if (controlledExpanded === undefined) {
+      setInternalExpanded(resolved);
+    }
+    onExpandedChange?.(resolved);
+  };
   const [isCalloutOpen, setIsCalloutOpen] = useState(false);
   const [sosCountdown, setSosCountdown] = useState<number | null>(null);
   const sosTimerRef = useRef<any>(null);
@@ -176,17 +188,25 @@ export const ConvoyBottomStrip: React.FC<ConvoyBottomStripProps> = ({
 
   const formatDistance = (meters?: number) => {
     if (meters === undefined || meters === null) return '—';
-    if (meters < 1000) return `${meters.toFixed(0)}m`;
+    if (meters < 1000) {
+      return unitSystem === 'imperial'
+        ? `${Math.round(meters * 3.28084)}ft`
+        : `${meters.toFixed(0)}m`;
+    }
     const km = meters / 1000;
-    const converted = convertDistance(km);
-    return `${converted.value.toFixed(1)} km`;
+    const converted = convertDistance(km, unitSystem);
+    return `${converted.value.toFixed(1)} ${converted.unit}`;
   };
 
   const formatSpeed = (speedKmh?: number) => {
-    if (speedKmh === undefined || speedKmh === null || speedKmh < 2) return '0';
-    const converted = convertSpeed(speedKmh);
-    return `${converted.value.toFixed(0)}`;
+    if (speedKmh === undefined || speedKmh === null || speedKmh < 2) {
+      return unitSystem === 'imperial' ? '0 mph' : '0 km/h';
+    }
+    const converted = convertSpeed(speedKmh, unitSystem);
+    return `${converted.value.toFixed(0)} ${converted.unit}`;
   };
+
+  const recordedDistConverted = convertDistance(recordedDistanceMeters / 1000, unitSystem);
 
   return (
     <div
@@ -301,13 +321,14 @@ export const ConvoyBottomStrip: React.FC<ConvoyBottomStripProps> = ({
 
             {/* Follow Leader Pill */}
             {isOnRadar && (() => {
-              const squadLead = otherRiders.find(r => r.isHost || r.riderId === leaderId);
+              const squadLead = otherRiders.find(r => (r.isHost || r.riderId === leaderId) && r.isOnline);
               if (squadLead && squadLead.riderId !== trailedRiderId) {
                 return (
                   <button
                     type="button"
                     onClick={() => {
                       triggerHaptic(30);
+                      setIsExpanded(false);
                       onTrailRider?.(squadLead.riderId);
                     }}
                     className={`w-full py-1.5 px-3 rounded-xl border font-bold text-xs flex items-center justify-between cursor-pointer transition-all active:scale-98 shadow-sm ${
@@ -365,11 +386,13 @@ export const ConvoyBottomStrip: React.FC<ConvoyBottomStripProps> = ({
                         tabIndex={0}
                         onClick={() => {
                           triggerHaptic(25);
+                          setIsExpanded(false);
                           onSelectRider?.(rider.riderId);
                         }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
+                            setIsExpanded(false);
                             onSelectRider?.(rider.riderId);
                           }
                         }}
@@ -412,7 +435,7 @@ export const ConvoyBottomStrip: React.FC<ConvoyBottomStripProps> = ({
                                 <span>
                                   {rider.isOnline
                                     ? (rider.location && rider.location.speedKmh >= 2
-                                        ? `${formatSpeed(rider.location.speedKmh)} km/h`
+                                        ? formatSpeed(rider.location.speedKmh)
                                         : 'STOPPED')
                                     : 'Offline'}
                                 </span>
@@ -443,6 +466,7 @@ export const ConvoyBottomStrip: React.FC<ConvoyBottomStripProps> = ({
                             onClick={(e) => {
                               e.stopPropagation();
                               triggerHaptic(25);
+                              setIsExpanded(false);
                               onTrailRider?.(isTrailed ? null : rider.riderId);
                             }}
                             className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all cursor-pointer flex items-center gap-1 ${
@@ -740,7 +764,7 @@ export const ConvoyBottomStrip: React.FC<ConvoyBottomStripProps> = ({
                 <Radio className={`w-3.5 h-3.5 shrink-0 hidden sm:inline ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`} />
                 <span className="font-bold font-mono telemetry-num truncate max-w-[100px] sm:max-w-[155px]">
                   {isRecording
-                    ? `${(recordedDistanceMeters / 1000).toFixed(1)} km`
+                    ? `${recordedDistConverted.value.toFixed(1)} ${recordedDistConverted.unit}`
                     : (roomCode && roomCode !== DEFAULT_SQUAD_NAME ? `Crew · ${roomCode}` : 'Crew Mode')}
                 </span>
               </div>
@@ -748,7 +772,7 @@ export const ConvoyBottomStrip: React.FC<ConvoyBottomStripProps> = ({
               <div className={`text-xs tracking-tight flex items-center gap-1.5 whitespace-nowrap ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
                 <Shield className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`} />
                 <span className="font-bold font-mono telemetry-num">
-                  {isRecording ? `Solo · ${(recordedDistanceMeters / 1000).toFixed(1)} km` : 'Solo Mode'}
+                  {isRecording ? `Solo · ${recordedDistConverted.value.toFixed(1)} ${recordedDistConverted.unit}` : 'Solo Mode'}
                 </span>
               </div>
             )}

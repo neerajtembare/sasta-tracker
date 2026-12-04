@@ -245,8 +245,8 @@ export const FaqAndArchitecture: React.FC<FaqAndArchitectureProps> = ({ theme = 
                 <strong className="text-sky-500 font-mono text-xs">How ThrottleLog Solves It:</strong>
                 <p className={`text-[11px] leading-relaxed ${subTextColor}`}>
                   1. <strong className={isLight ? 'text-slate-900' : 'text-white'}>Interactive Video Timeline:</strong> Smoothly scrub from 0% to 100% with live timestamps, speed, lean angle, and elevation.<br/>
-                  2. <strong className={isLight ? 'text-slate-900' : 'text-white'}>Spline Smoothing:</strong> Turns coarse polygon steps into fluid curves.<br/>
-                  3. <strong className={isLight ? 'text-slate-900' : 'text-white'}>OSRM Map Matching:</strong> Snaps drifting points to exact OpenStreetMap road centerlines with 1 tap.
+                  2. <strong className={isLight ? 'text-slate-900' : 'text-white'}>Odometer Calibration:</strong> Adjust short chord-cut GPX distances to match your bike trip meter and fuel consumption.<br/>
+                  3. <strong className={isLight ? 'text-slate-900' : 'text-white'}>OSRM Street Routing:</strong> Generates turn-by-turn street paths along OpenStreetMap geometry when importing Google Maps routes.
                 </p>
               </div>
             </div>
@@ -254,19 +254,19 @@ export const FaqAndArchitecture: React.FC<FaqAndArchitectureProps> = ({ theme = 
 
           {/* Open Source GPS Solutions */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-2">
-            {/* Solution A: OSRM Map Matching */}
+            {/* Solution A: Odometer Calibration */}
             <div className={`p-4 border rounded-xl space-y-2 flex flex-col justify-between ${innerCardBg}`}>
               <div className="space-y-2">
                 <div className="text-emerald-500 font-bold flex items-center gap-1.5 font-mono">
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>A. OSRM Road Snap</span>
+                  <span>A. Bike Odometer Calibration</span>
                 </div>
                 <p className={`text-[11px] leading-relaxed ${subTextColor}`}>
-                  The <code className={`px-1 py-0.5 rounded text-[10px] font-mono border ${codeBg}`}>/match</code> algorithm uses Hidden Markov Models to resolve drifting coordinates onto confirmed highway and street centerlines.
+                  Compensates for straight-line corner cutting on switchbacks by calibrating total trip distance and fuel economy against your bike&apos;s cluster.
                 </p>
               </div>
               <div className={`text-[10px] p-2 border rounded-lg mt-2 font-mono ${isLight ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-emerald-950/30 text-emerald-400 border-emerald-800/40'}`}>
-                ✓ Accessible via the <strong>"Snap Roads"</strong> button on the map viewer toolbar.
+                ✓ Accessible via <strong>&quot;Calibrate Distance &amp; Fuel&quot;</strong> inside any loaded ride&apos;s Analysis view.
               </div>
             </div>
 

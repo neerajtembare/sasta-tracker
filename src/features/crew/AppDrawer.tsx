@@ -4,23 +4,24 @@ import {
   Home,
   Gauge,
   BarChart3,
-  Share2,
   ArrowRight,
   Volume2,
   Settings,
+  Navigation,
+  HelpCircle,
 } from 'lucide-react';
 import { triggerHaptic } from '../../platform/audioChimes';
-import { AppTheme } from '../../shared/types';
+import { AppTheme, UnitSystem } from '../../shared/types';
 import { CURRENT_APP_VERSION } from '../../platform/appUpdater';
 
 interface AppDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   theme: AppTheme;
+  unitSystem?: UnitSystem;
   riderName: string;
   bikeModel?: string;
   myColor: string;
-  onShareWhatsApp: () => void;
   onOpenRides: () => void;
   onOpenCockpit: () => void;
   isOnRadar?: boolean;
@@ -28,16 +29,18 @@ interface AppDrawerProps {
   onTriggerRollCall?: () => void;
   onOpenDashboard?: () => void;
   onOpenSettings?: () => void;
+  onOpenRouteImport?: () => void;
+  onOpenFaq?: () => void;
 }
 
 export const AppDrawer: React.FC<AppDrawerProps> = ({
   isOpen,
   onClose,
   theme,
+  unitSystem = 'metric',
   riderName,
   bikeModel = '',
   myColor,
-  onShareWhatsApp,
   onOpenRides,
   onOpenCockpit,
   isOnRadar = false,
@@ -45,6 +48,8 @@ export const AppDrawer: React.FC<AppDrawerProps> = ({
   onTriggerRollCall,
   onOpenDashboard,
   onOpenSettings,
+  onOpenRouteImport,
+  onOpenFaq,
 }) => {
   const isLight = theme === 'light';
   if (!isOpen) return null;
@@ -115,41 +120,24 @@ export const AppDrawer: React.FC<AppDrawerProps> = ({
           </button>
         </div>
 
-        {/* Focused During-Ride Navigation (Mode & tile controls stay on Map bar; full config in Settings) */}
+        {/* Focused During-Ride Navigation (Squad invites, mode & tiles stay on Map strip; full config in Settings) */}
         <div className="flex-1 px-3 py-3 space-y-3.5 text-xs">
-          {/* 1. Live Squad Quick Actions (Crew Mode Only) */}
-          {isLiveOnCrew && (
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(25);
-                  onClose();
-                  onShareWhatsApp();
-                }}
-                className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer active:scale-95"
-              >
-                <Share2 className="w-4 h-4" />
-                <span>Invite Squad via WhatsApp</span>
-              </button>
-
-              {onTriggerRollCall && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic(25);
-                    onClose();
-                    onTriggerRollCall();
-                  }}
-                  className={`w-full py-2 px-3 rounded-xl border font-bold text-xs flex items-center justify-center gap-2 cursor-pointer active:scale-95 ${
-                    isLight ? 'bg-cyan-50 hover:bg-cyan-100 border-cyan-300 text-cyan-900' : 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/30 text-cyan-300'
-                  }`}
-                >
-                  <Volume2 className={`w-3.5 h-3.5 ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`} />
-                  <span>Squad Audio Roll Call</span>
-                </button>
-              )}
-            </div>
+          {/* 1. Live Squad Quick Roll Call (Crew Mode Only) */}
+          {isLiveOnCrew && onTriggerRollCall && (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(25);
+                onClose();
+                onTriggerRollCall();
+              }}
+              className={`w-full py-2.5 px-3 rounded-xl border font-bold text-xs flex items-center justify-center gap-2 cursor-pointer active:scale-95 ${
+                isLight ? 'bg-cyan-50 hover:bg-cyan-100 border-cyan-300 text-cyan-900' : 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/30 text-cyan-300'
+              }`}
+            >
+              <Volume2 className={`w-3.5 h-3.5 ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`} />
+              <span>Squad Audio Roll Call</span>
+            </button>
           )}
 
           {/* 2. Quick Navigation */}
@@ -209,33 +197,75 @@ export const AppDrawer: React.FC<AppDrawerProps> = ({
               </span>
               <ArrowRight className="w-4 h-4 text-slate-400" />
             </button>
+
+            {onOpenRouteImport && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(20);
+                  onClose();
+                  onOpenRouteImport();
+                }}
+                className={`w-full p-2.5 rounded-xl border flex items-center justify-between transition-colors cursor-pointer ${
+                  isLight ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-900' : 'bg-[#121922] hover:bg-[#1a2430] border-[#1e2a38] text-white'
+                }`}
+              >
+                <span className="font-bold text-xs flex items-center gap-2">
+                  <Navigation className={`w-4 h-4 ${isLight ? 'text-amber-700' : 'text-amber-400'}`} />
+                  <span>Import Google Maps Route</span>
+                </span>
+                <ArrowRight className="w-4 h-4 text-slate-400" />
+              </button>
+            )}
           </div>
 
-          {/* 4. Full App Settings Hub */}
-          {onOpenSettings && (
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic(20);
-                onClose();
-                onOpenSettings();
-              }}
-              className={`w-full p-3 rounded-2xl border font-bold text-xs flex items-center justify-between cursor-pointer transition-colors ${
-                isLight
-                  ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-900'
-                  : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-white'
-              }`}
-            >
-              <div className="flex items-center gap-2.5">
-                <Settings className={`w-4 h-4 ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`} />
-                <div className="text-left">
-                  <div className="font-bold">Settings</div>
-                  <div className={`text-[10px] font-normal ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>Theme, Mount, Offline Maps, Safety &amp; APK</div>
+          {/* 4. Full App Settings & Help Hub */}
+          <div className="space-y-1.5">
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(20);
+                  onClose();
+                  onOpenSettings();
+                }}
+                className={`w-full p-3 rounded-2xl border font-bold text-xs flex items-center justify-between cursor-pointer transition-colors ${
+                  isLight
+                    ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-900'
+                    : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Settings className={`w-4 h-4 ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`} />
+                  <div className="text-left">
+                    <div className="font-bold">Settings</div>
+                    <div className={`text-[10px] font-normal ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>Theme, Mount, Offline Maps, Safety &amp; APK</div>
+                  </div>
                 </div>
-              </div>
-              <ArrowRight className="w-4 h-4 text-slate-400" />
-            </button>
-          )}
+                <ArrowRight className="w-4 h-4 text-slate-400" />
+              </button>
+            )}
+
+            {onOpenFaq && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(20);
+                  onClose();
+                  onOpenFaq();
+                }}
+                className={`w-full p-2.5 rounded-xl border flex items-center justify-between transition-colors cursor-pointer ${
+                  isLight ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-900' : 'bg-[#121922] hover:bg-[#1a2430] border-[#1e2a38] text-white'
+                }`}
+              >
+                <span className="font-bold text-xs flex items-center gap-2">
+                  <HelpCircle className={`w-4 h-4 ${isLight ? 'text-slate-600' : 'text-slate-300'}`} />
+                  <span>Help, GPS Guide &amp; FAQ</span>
+                </span>
+                <ArrowRight className="w-4 h-4 text-slate-400" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Footer */}
@@ -243,7 +273,7 @@ export const AppDrawer: React.FC<AppDrawerProps> = ({
           isLight ? 'border-slate-200 text-slate-600' : 'border-slate-800/80 text-slate-400'
         }`}>
           <span>ThrottleLog v{CURRENT_APP_VERSION}</span>
-          <span>km/h · km · m</span>
+          <span>{unitSystem === 'imperial' ? 'mph · mi · ft' : 'km/h · km · m'}</span>
         </div>
       </div>
     </div>

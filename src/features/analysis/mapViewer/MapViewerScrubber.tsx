@@ -223,17 +223,6 @@ export const MapViewerScrubber: React.FC<MapViewerScrubberProps> = ({
                 <MapPin className="w-3 h-3" />
                 {currentPoint.distanceFromStartKm.toFixed(1)} km
               </span>
-              <button
-                type="button"
-                id="btn-scrubber-hud-collapse"
-                onClick={() => onSetExpanded(false)}
-                aria-label="Collapse playback bar"
-                className={`ml-1 p-1 rounded cursor-pointer transition-colors ${isLight ? 'hover:bg-sky-200/70 text-slate-600 hover:text-slate-900' : 'hover:bg-slate-700/30 text-slate-400 hover:text-white'
-                  }`}
-                title="Collapse scrubber bar"
-              >
-                <ChevronDown className="w-3.5 h-3.5" />
-              </button>
             </div>
           </div>
 

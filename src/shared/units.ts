@@ -193,41 +193,59 @@ export function sanitizeCssIdentifier(value?: string | null, fallback: string = 
 }
 
 /**
- * Speed helper (standardized on km/h)
+ * Speed helper (defaults to km/h; converts to mph when unit === 'imperial')
  */
-export function convertSpeed(kmh: number, _unit: UnitSystem = 'metric'): { value: number; unit: string } {
+export function convertSpeed(kmh: number, unit: UnitSystem = 'metric'): { value: number; unit: string } {
+  if (unit === 'imperial') {
+    return {
+      value: Math.round(kmh * 0.621371 * 10) / 10,
+      unit: 'mph',
+    };
+  }
   return {
     value: Math.round(kmh * 10) / 10,
     unit: 'km/h',
   };
 }
 
-export function formatSpeed(kmh: number, _unit: UnitSystem = 'metric', decimals: number = 0): string {
-  const converted = convertSpeed(kmh);
+export function formatSpeed(kmh: number, unit: UnitSystem = 'metric', decimals: number = 0): string {
+  const converted = convertSpeed(kmh, unit);
   return `${converted.value.toFixed(decimals)} ${converted.unit}`;
 }
 
 /**
- * Distance helper (standardized on km)
+ * Distance helper (defaults to km; converts to mi when unit === 'imperial')
  */
-export function convertDistance(km: number, _unit: UnitSystem = 'metric'): { value: number; unit: string } {
+export function convertDistance(km: number, unit: UnitSystem = 'metric'): { value: number; unit: string } {
+  if (unit === 'imperial') {
+    return {
+      value: Math.round(km * 0.621371 * 10) / 10,
+      unit: 'mi',
+    };
+  }
   return {
     value: Math.round(km * 10) / 10,
     unit: 'km',
   };
 }
 
-export function formatDistance(km: number, _unit: UnitSystem = 'metric', decimals: number = 1): string {
-  const converted = convertDistance(km);
+export function formatDistance(km: number, unit: UnitSystem = 'metric', decimals: number = 1): string {
+  const converted = convertDistance(km, unit);
   return `${converted.value.toFixed(decimals)} ${converted.unit}`;
 }
 
 /**
- * Elevation helper (standardized on m)
+ * Elevation helper (defaults to m; converts to ft when unit === 'imperial')
  */
-export function convertElevation(m: number | null, _unit: UnitSystem = 'metric'): { value: number | null; unit: string } {
+export function convertElevation(m: number | null, unit: UnitSystem = 'metric'): { value: number | null; unit: string } {
   if (m === null || isNaN(m)) {
-    return { value: null, unit: 'm' };
+    return { value: null, unit: unit === 'imperial' ? 'ft' : 'm' };
+  }
+  if (unit === 'imperial') {
+    return {
+      value: Math.round(m * 3.28084),
+      unit: 'ft',
+    };
   }
   return {
     value: Math.round(m),

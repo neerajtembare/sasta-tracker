@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { AnalysisSubTab, AppTab } from '../App';
 import { GroupMemberInfo } from '../features/crew/useGroupRide';
-import { AppTheme, PitStop, RideAnalysis, UnitSystem } from '../shared/types';
+import { AppTheme, PitStop, RideAnalysis } from '../shared/types';
 import { getGarageRides, SavedRide } from '../features/garage/storage';
 import { formatDurationSummary } from '../shared/units';
 import { CorneringProfileCard } from '../features/analysis/CorneringProfileCard';
@@ -33,7 +33,6 @@ interface AppAnalysisViewProps {
   focusedCoordinate: { lat: number; lon: number; label?: string } | null;
   currentRideId: string | null;
   theme: AppTheme;
-  unitSystem: UnitSystem;
   groupMembers: GroupMemberInfo[];
   onSetCurrentTab: (tab: AppTab) => void;
   onSetAnalysisSubTab: (subTab: AnalysisSubTab) => void;
@@ -63,7 +62,6 @@ export const AppAnalysisView: React.FC<AppAnalysisViewProps> = ({
   focusedCoordinate,
   currentRideId,
   theme,
-  unitSystem,
   groupMembers,
   onSetCurrentTab,
   onSetAnalysisSubTab,
@@ -219,6 +217,18 @@ export const AppAnalysisView: React.FC<AppAnalysisViewProps> = ({
             <BarChart3 className="w-3.5 h-3.5" />
             <span>All Saved Rides</span>
           </button>
+
+          <button
+            type="button"
+            onClick={onOpenGarage}
+            className={`px-2.5 py-1 rounded-lg border font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+              isLight
+                ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
+                : 'bg-[#131b24] hover:bg-[#1a2530] border-[#1e2a38] text-slate-300 hover:text-white'
+            }`}
+          >
+            <span>Garage &amp; Backups</span>
+          </button>
         </div>
 
         {/* Hero Metrics Bar with Edit Ride Name, Calibration & Share Story */}
@@ -234,7 +244,6 @@ export const AppAnalysisView: React.FC<AppAnalysisViewProps> = ({
           onSaveToGarage={onSaveToGarage}
           isSavedInGarage={currentRideId !== null}
           theme={theme}
-          unitSystem={unitSystem}
         />
 
         {/* Sticky Segmented Sub-Tab Switcher */}
@@ -324,7 +333,6 @@ export const AppAnalysisView: React.FC<AppAnalysisViewProps> = ({
                 onEditStop={onOpenEditStop}
                 focusedCoordinate={focusedCoordinate}
                 theme={theme}
-                onOpenDiagnostics={onOpenDiagnostics}
                 groupMembers={groupMembers}
               />
             </Suspense>
@@ -342,7 +350,6 @@ export const AppAnalysisView: React.FC<AppAnalysisViewProps> = ({
                 scrubIndex={scrubIndex}
                 onScrubChange={onSetScrubIndex}
                 theme={theme}
-                unitSystem={unitSystem}
               />
             </Suspense>
           </div>
@@ -369,11 +376,7 @@ export const AppAnalysisView: React.FC<AppAnalysisViewProps> = ({
                 onSetFocusedCoordinate({ lat, lon, label });
                 onSetAnalysisSubTab('map');
               }}
-              onOpenAddStop={onOpenAddStop}
-              onEditStop={onOpenEditStop}
-              onDeleteStop={onDeleteStop}
               theme={theme}
-              unitSystem={unitSystem}
             />
           </div>
         )}

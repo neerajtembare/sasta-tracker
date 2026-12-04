@@ -170,8 +170,27 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
         </div>
 
-        {/* Right Quick Action: App Settings */}
+        {/* Right Quick Action: Mobile Help & App Settings */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            id="btn-open-faq-mobile"
+            type="button"
+            onClick={() => setCurrentTab('faq')}
+            title="Help, GPS Accuracy & Tips"
+            aria-label="Open Help & FAQ"
+            className={`lg:hidden p-1.5 rounded-xl border transition-all cursor-pointer active:scale-95 ${
+              currentTab === 'faq'
+                ? isLight
+                  ? 'bg-slate-800 border-slate-800 text-white'
+                  : 'bg-white border-white text-slate-950'
+                : isLight
+                ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
+                : 'bg-[#131b24] hover:bg-[#1a2530] border-[#1e2a38] text-slate-300'
+            }`}
+          >
+            <HelpCircle className="w-4 h-4" />
+          </button>
+
           {onOpenSettings && (
             <button
               id="btn-open-settings"

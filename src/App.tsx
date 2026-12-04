@@ -21,7 +21,7 @@ import {
   getBackgroundTrackingMode,
   hasCompletedPermissionsSetup,
 } from './features/garage/riderProfile';
-import { readMigratedStorageKey, writeMigratedStorageKey } from './shared/units';
+import { convertDistance, readMigratedStorageKey, writeMigratedStorageKey } from './shared/units';
 import { crashDetector, CrashEvent } from './features/cockpit/crashDetection';
 import { useGroupRide } from './features/crew/useGroupRide';
 import { useGPS } from './features/cockpit/useGPS';
@@ -1336,6 +1336,8 @@ export default function App() {
         <CalloutBanner
           callout={groupRide.activeCallout}
           onDismiss={groupRide.dismissCallout}
+          onSendVoiceBlast={groupRide.sendVoiceBlast}
+          hasSosActive={Boolean(groupRide.sosAlert)}
           theme={theme}
         />
       )}
@@ -1354,7 +1356,10 @@ export default function App() {
               <div>
                 <div className="font-bold text-sm">Interrupted Ride Session Found!</div>
                 <div className="text-[11px] opacity-80 telemetry-num">
-                  {controls.recoverableData.points?.length || 0} unsaved GPS points ({((controls.recoverableData.totalDistanceMeters || 0) / 1000).toFixed(1)} km) from your previous ride.
+                  {(() => {
+                    const recDist = convertDistance((controls.recoverableData.totalDistanceMeters || 0) / 1000, unitSystem);
+                    return `${controls.recoverableData.points?.length || 0} unsaved GPS points (${recDist.value.toFixed(1)} ${recDist.unit}) from your previous ride.`;
+                  })()}
                 </div>
               </div>
             </div>
@@ -1419,7 +1424,6 @@ export default function App() {
             focusedCoordinate={focusedCoordinate}
             currentRideId={currentRideId}
             theme={theme}
-            unitSystem={unitSystem}
             groupMembers={groupRide.members}
             onSetCurrentTab={setCurrentTab}
             onSetAnalysisSubTab={setAnalysisSubTab}
@@ -1536,6 +1540,8 @@ export default function App() {
                   mountMode={gps.mountMode}
                   onGoToDashboard={() => setCurrentTab('home')}
                   onOpenProfile={() => setIsProfileModalOpen(true)}
+                  onOpenGoogleMapsImport={() => setIsGoogleMapsModalOpen(true)}
+                  onOpenFaq={() => setCurrentTab('faq')}
                 />
               </Suspense>
             </ErrorBoundary>

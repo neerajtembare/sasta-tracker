@@ -13,8 +13,6 @@ interface Gyro3DVisualizerProps {
   isCalibrated: boolean;
   onTareAngle: () => Promise<void>;
   onResetTare: () => void;
-  onSetMountMode?: (mode: 'handlebar' | 'pocket') => void;
-  onSetMountOrientation?: (orientation: 'auto' | 'portrait' | 'landscape') => void;
   isLight?: boolean;
 }
 

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { triggerHaptic } from '../../platform/audioChimes';
 import { AppTheme, UnitSystem, RideAnalysis } from '../../shared/types';
+import { convertDistance } from '../../shared/units';
 import { 
   resolveGoogleMapsRoute,
   parseGoogleMapsRoute,
@@ -43,7 +44,7 @@ export const GoogleMapsImportModal: React.FC<GoogleMapsImportModalProps> = ({
   myLocation,
   onRouteGenerated,
   theme = 'dark',
-  unitSystem: _unitSystem = 'metric',
+  unitSystem = 'metric',
   isCrewConnected = false,
   initialSharedText = null,
 }) => {
@@ -513,7 +514,10 @@ export const GoogleMapsImportModal: React.FC<GoogleMapsImportModalProps> = ({
                     : 'Straight-line distance:'}
                 </span>
                 <span className={`font-bold telemetry-num ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`}>
-                  {previewDistKm.toFixed(1)} km
+                  {(() => {
+                    const dist = convertDistance(previewDistKm, unitSystem);
+                    return `${dist.value.toFixed(1)} ${dist.unit}`;
+                  })()}
                 </span>
               </div>
             ) : (

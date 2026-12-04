@@ -9,6 +9,9 @@ installDomShim();
 import { HeroTelemetry } from '../src/features/analysis/HeroTelemetry.tsx';
 import { LiveCockpitLogger } from '../src/features/cockpit/LiveCockpitLogger.tsx';
 import { ConvoyBottomStrip } from '../src/features/crew/ConvoyBottomStrip.tsx';
+import { CalloutBanner } from '../src/features/crew/CalloutBanner.tsx';
+import { AppDrawer } from '../src/features/crew/AppDrawer.tsx';
+import { Navbar } from '../src/app/Navbar.tsx';
 import { advanceTurnNavigation, createInitialTurnNavigatorState } from '../src/features/routes/turnNavigator.ts';
 import type { RideAnalysis } from '../src/shared/types.ts';
 import type { GPSControls, GPSState } from '../src/features/cockpit/useGPS.ts';
@@ -283,4 +286,91 @@ test('LiveCockpitLogger allows setting and directly changing Google Maps destina
 
   assert.ok(stripHtml.includes('data-testid="turn-nav-banner"'), 'Expected compact TurnNavBanner inside ConvoyBottomStrip');
   assert.ok(stripHtml.includes('Turn right onto Mulshi Rd'), 'Expected active turn instruction inside ConvoyBottomStrip');
+});
+
+test('Cockpit and Convoy render dynamic imperial unit labels cleanly without hardcoded km/km/h mismatches', () => {
+  resetTestEnvironment();
+
+  const imperialCockpit = renderToStaticMarkup(
+    React.createElement(LiveCockpitLogger, {
+      onRideRecorded: () => {},
+      isRecording: true,
+      setIsRecording: () => {},
+      gps: makeStubGpsState(),
+      controls: makeStubGpsControls(),
+      unitSystem: 'imperial',
+    })
+  );
+  assert.ok(imperialCockpit.includes('>mph<'), 'Expected imperial speed unit in cockpit');
+  assert.ok(imperialCockpit.includes('>mi<'), 'Expected imperial distance unit in cockpit');
+  assert.ok(!imperialCockpit.includes('>km/h<'), 'Did not expect hardcoded km/h speed readout under imperial mode');
+  assert.ok(!imperialCockpit.includes('>km<'), 'Did not expect hardcoded km distance readout under imperial mode');
+
+  const imperialStrip = renderToStaticMarkup(
+    React.createElement(ConvoyBottomStrip, {
+      members: [],
+      isConnected: false,
+      isOnRadar: false,
+      isRecording: true,
+      recordedDistanceMeters: 5000,
+      myLocation: { lat: 18.5204, lon: 73.8567 },
+      riderName: 'Neeraj',
+      unitSystem: 'imperial',
+      onTriggerSos: () => {},
+    })
+  );
+  assert.ok(imperialStrip.includes('3.1 mi'), `Expected 3.1 mi in imperial ConvoyBottomStrip, got: ${imperialStrip}`);
+});
+
+test('CalloutBanner deduplicates dismiss buttons and AppDrawer + Navbar expose Route Import and Mobile Help', () => {
+  resetTestEnvironment();
+
+  const calloutHtml = renderToStaticMarkup(
+    React.createElement(CalloutBanner, {
+      callout: {
+        id: 'c1',
+        riderId: 'r2',
+        riderName: 'Vikram',
+        title: 'FUEL STOP',
+        message: 'Pulling into pump',
+        icon: '⛽',
+        color: '#f59e0b',
+        timestamp: Date.now(),
+      },
+      onDismiss: () => {},
+    })
+  );
+  assert.ok(calloutHtml.includes('Acknowledge and dismiss callout'));
+  assert.ok(!calloutHtml.includes('Dismiss notification'), 'Expected redundant adjacent dismiss button removed');
+
+  const drawerHtml = renderToStaticMarkup(
+    React.createElement(AppDrawer, {
+      isOpen: true,
+      onClose: () => {},
+      theme: 'dark',
+      riderName: 'Neeraj',
+      myColor: '#00f0ff',
+      onOpenRides: () => {},
+      onOpenCockpit: () => {},
+      onOpenRouteImport: () => {},
+      onOpenFaq: () => {},
+      isOnRadar: true,
+      isTrackingActive: true,
+    })
+  );
+  assert.ok(drawerHtml.includes('Import Google Maps Route'));
+  assert.ok(drawerHtml.includes('Help, GPS Guide &amp; FAQ'));
+  assert.ok(!drawerHtml.includes('Invite Squad via WhatsApp'), 'Expected WhatsApp invite only in ConvoyBottomStrip');
+
+  const navHtml = renderToStaticMarkup(
+    React.createElement(Navbar, {
+      currentTab: 'home',
+      setCurrentTab: () => {},
+      isRecordingLive: false,
+      hasActiveRide: false,
+      theme: 'dark',
+      onOpenSettings: () => {},
+    })
+  );
+  assert.ok(navHtml.includes('id="btn-open-faq-mobile"'), 'Expected mobile Help shortcut button in Navbar');
 });

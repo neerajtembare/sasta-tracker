@@ -4,6 +4,7 @@ import { Users, AlertTriangle, Coffee, Navigation, ShieldCheck } from 'lucide-re
 import { VoiceBlastPttButton } from '../crew/VoiceBlastPtt';
 import { openGoogleMapsNavigation } from '../../platform/navigation';
 import { AppTheme } from '../../shared/types';
+import { convertDistance, convertSpeed } from '../../shared/units';
 
 interface GroupRideHudProps {
   roomCode: string;
@@ -29,6 +30,7 @@ export const GroupRideHud: React.FC<GroupRideHudProps> = ({
   onTriggerSos,
   onCancelSos,
   onSendVoiceBlast,
+  unitSystem = 'metric',
   theme = 'dark',
 }) => {
   if (!roomCode) return null;
@@ -79,8 +81,13 @@ export const GroupRideHud: React.FC<GroupRideHudProps> = ({
         {members.map(m => {
           const distStr = m.distanceFromMeMeters !== undefined
             ? m.distanceFromMeMeters < 1000
-              ? `${Math.round(m.distanceFromMeMeters)}m`
-              : `${(m.distanceFromMeMeters / 1000).toFixed(1)}km`
+              ? unitSystem === 'imperial'
+                ? `${Math.round(m.distanceFromMeMeters * 3.28084)}ft`
+                : `${Math.round(m.distanceFromMeMeters)}m`
+              : (() => {
+                  const conv = convertDistance(m.distanceFromMeMeters / 1000, unitSystem);
+                  return `${conv.value.toFixed(1)}${conv.unit}`;
+                })()
             : '';
 
           const isStopped = m.location && m.location.speedKmh < 2.0;
@@ -112,7 +119,10 @@ export const GroupRideHud: React.FC<GroupRideHudProps> = ({
               </span>
               {m.location && (
                 <span className={`font-mono telemetry-num text-[10px] ${isLight ? 'text-cyan-800 font-bold' : 'text-cyan-300'}`}>
-                  {Math.round(m.location.speedKmh)} km/h
+                  {(() => {
+                    const spd = convertSpeed(m.location.speedKmh, unitSystem);
+                    return `${Math.round(spd.value)} ${spd.unit}`;
+                  })()}
                 </span>
               )}
               {distStr && (

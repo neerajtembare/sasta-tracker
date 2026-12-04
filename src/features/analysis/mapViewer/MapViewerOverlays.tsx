@@ -92,6 +92,7 @@ interface MapViewerFloatingControlsProps {
   isLayersOpen: boolean;
   showMilestones: boolean;
   showHeatmapLegend: boolean;
+  showPointDots: boolean;
   routeMode: MapRouteMode;
   lowThreshKmh: number;
   highThreshKmh: number;
@@ -99,6 +100,7 @@ interface MapViewerFloatingControlsProps {
   onSelectMapStyle: (style: MapViewerStyle) => void;
   onToggleMilestones: () => void;
   onToggleHeatmapLegend: () => void;
+  onTogglePointDots: () => void;
   onHideHeatmapLegend: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -118,6 +120,7 @@ export const MapViewerFloatingControls: React.FC<MapViewerFloatingControlsProps>
   isLayersOpen,
   showMilestones,
   showHeatmapLegend,
+  showPointDots,
   routeMode,
   lowThreshKmh,
   highThreshKmh,
@@ -125,6 +128,7 @@ export const MapViewerFloatingControls: React.FC<MapViewerFloatingControlsProps>
   onSelectMapStyle,
   onToggleMilestones,
   onToggleHeatmapLegend,
+  onTogglePointDots,
   onHideHeatmapLegend,
   onZoomIn,
   onZoomOut,
@@ -190,6 +194,19 @@ export const MapViewerFloatingControls: React.FC<MapViewerFloatingControlsProps>
           >
             <span>Speed Legend</span>
             {showHeatmapLegend && <Check className="w-3.5 h-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            id="btn-toggle-track-dots"
+            onClick={onTogglePointDots}
+            className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${showPointDots
+              ? isLight ? 'bg-amber-50 text-amber-800' : 'bg-amber-500/20 text-amber-300'
+              : isLight ? 'text-slate-700 hover:bg-slate-100' : 'text-slate-300 hover:bg-slate-800'
+              }`}
+          >
+            <span>Track Dots</span>
+            {showPointDots && <Check className="w-3.5 h-3.5" />}
           </button>
         </div>
       )}

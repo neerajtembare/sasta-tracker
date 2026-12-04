@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { RideAnalysis, PitStop, AppTheme, UnitSystem } from '../../shared/types';
+import { RideAnalysis, AppTheme } from '../../shared/types';
 import { formatCompactDuration, formatSafeTime } from '../../shared/units';
 import { 
   Zap, 
@@ -13,11 +13,7 @@ import { downloadFile, exportAnalysisToGPX } from '../routes/gpxExporter';
 interface SpeedTrapsAndSectorsProps {
   analysis: RideAnalysis;
   onSelectCoordinate?: (lat: number, lon: number, label?: string) => void;
-  onOpenAddStop?: () => void;
-  onEditStop?: (stop: PitStop) => void;
-  onDeleteStop?: (stopId: string) => void;
   theme?: AppTheme;
-  unitSystem?: UnitSystem;
 }
 
 export const SpeedTrapsAndSectors: React.FC<SpeedTrapsAndSectorsProps> = ({

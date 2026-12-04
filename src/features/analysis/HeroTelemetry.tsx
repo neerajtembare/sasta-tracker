@@ -1,5 +1,5 @@
 import React from 'react';
-import { RideAnalysis, AppTheme, UnitSystem } from '../../shared/types';
+import { RideAnalysis, AppTheme } from '../../shared/types';
 import { formatDurationSummary, formatSafeTime, parseSafeTimestampMs } from '../../shared/units';
 import { 
   Edit3,
@@ -38,7 +38,6 @@ interface HeroTelemetryProps {
   onSaveToGarage?: () => void;
   isSavedInGarage?: boolean;
   theme?: AppTheme;
-  unitSystem?: UnitSystem;
 }
 
 export const HeroTelemetry: React.FC<HeroTelemetryProps> = ({ 

@@ -196,19 +196,21 @@ export const RideDiagnosticsModal: React.FC<RideDiagnosticsModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleCopy(generateRideSummary(), 'summary')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors cursor-pointer ${
-                copiedSummary
-                  ? 'bg-emerald-500 text-slate-950 border-emerald-400'
-                  : isLight ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-[#1c2633] border-[#2a3a4d] text-slate-300 hover:text-white'
-              }`}
-              title="Copy complete ride telemetry markdown to clipboard"
-            >
-              {copiedSummary ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedSummary ? 'Copied!' : 'Copy Summary'}</span>
-            </button>
+            {activeTab !== 'export' && (
+              <button
+                type="button"
+                onClick={() => handleCopy(generateRideSummary(), 'summary')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors cursor-pointer ${
+                  copiedSummary
+                    ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                    : isLight ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-[#1c2633] border-[#2a3a4d] text-slate-300 hover:text-white'
+                }`}
+                title="Copy complete ride telemetry markdown to clipboard"
+              >
+                {copiedSummary ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedSummary ? 'Copied!' : 'Copy Summary'}</span>
+              </button>
+            )}
 
             <button
               type="button"

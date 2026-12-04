@@ -72,6 +72,7 @@ interface CrewLiveMapProps {
   onChangeMapLayer?: (layer: MapLayerType) => void;
   onSendCallout?: (preset: CalloutPreset) => void;
   hasActiveCallout?: boolean;
+  isBottomSheetExpanded?: boolean;
 }
 
 export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
@@ -101,6 +102,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
   onChangeMapLayer,
   onSendCallout,
   hasActiveCallout = false,
+  isBottomSheetExpanded = false,
 }) => {
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
@@ -354,6 +356,13 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       }
     }
   }, [focusedRiderId]);
+
+  // Clear peer popup selection when bottom convoy sheet opens so closing the sheet won't reopen an old popup
+  useEffect(() => {
+    if (isBottomSheetExpanded) {
+      setSelectedRiderId(prev => (prev && prev !== 'me' ? 'me' : prev));
+    }
+  }, [isBottomSheetExpanded]);
 
   const isLight = theme === 'light';
 
@@ -1294,7 +1303,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       {/* ─────────────────────────────────────────────────────────────
           FOCUSED RIDER BOTTOM ACTION CARD
       ───────────────────────────────────────────────────────────── */}
-      {isOnRadar && selectedMember && selectedMember.riderId !== 'me' && (
+      {isOnRadar && !isBottomSheetExpanded && selectedMember && selectedMember.riderId !== 'me' && (
         <FocusedRiderCard
           isLight={isLight}
           member={selectedMember}

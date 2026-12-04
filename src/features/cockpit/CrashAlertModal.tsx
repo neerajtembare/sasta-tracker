@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle, ShieldAlert } from 'lucide-react';
 import { triggerHaptic, playSosChime } from '../../platform/audioChimes';
 import { CrashEvent } from './crashDetection';
 import { AppTheme } from '../../shared/types';
+import { convertSpeed } from '../../shared/units';
 
 interface CrashAlertModalProps {
   isOpen: boolean;
@@ -18,6 +19,7 @@ export const CrashAlertModal: React.FC<CrashAlertModalProps> = ({
   crashEvent,
   onCancel,
   onConfirmSos,
+  unitSystem = 'metric',
   theme = 'dark',
 }) => {
   const isLight = theme === 'light';
@@ -110,7 +112,10 @@ export const CrashAlertModal: React.FC<CrashAlertModalProps> = ({
           </h2>
           <p className={`text-xs telemetry-num ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
             {crashEvent 
-              ? `${crashEvent.peakG}G impact recorded at ${Math.round(crashEvent.preImpactSpeedKmh)} km/h.` 
+              ? (() => {
+                  const spd = convertSpeed(crashEvent.preImpactSpeedKmh, unitSystem);
+                  return `${crashEvent.peakG}G impact recorded at ${Math.round(spd.value)} ${spd.unit}.`;
+                })()
               : 'Sudden stop and impact registered.'}
           </p>
         </div>

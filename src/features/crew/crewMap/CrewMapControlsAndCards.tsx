@@ -15,7 +15,6 @@ import { GroupMemberInfo } from '../useGroupRide';
 import { triggerHaptic } from '../../../platform/audioChimes';
 import { CALLOUT_PRESETS, CalloutPreset } from '../../../platform/callouts';
 import { openGoogleMapsNavigation } from '../../../platform/navigation';
-import { speakAlert } from '../../../platform/tts';
 import {
   formatCrewMeters,
   formatCrewSpeed,
@@ -341,10 +340,8 @@ export const FocusedRiderCard: React.FC<FocusedRiderCardProps> = ({
             triggerHaptic(25);
             if (trailedRiderId === member.riderId) {
               onTrailRider?.(null);
-              speakAlert(`Stopped trailing ${member.name}`);
             } else {
               onTrailRider?.(member.riderId);
-              speakAlert(`Now trailing ${member.name}`);
             }
           }}
           className={`flex-1 py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 shadow-md ${trailedRiderId === member.riderId

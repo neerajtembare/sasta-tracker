@@ -46,12 +46,13 @@ export const TopMapCapsule: React.FC<TopMapCapsuleProps> = ({
         left: 'max(0.6rem, var(--safe-left, 0px))',
         right: 'max(0.6rem, var(--safe-right, 0px))',
       }}
+      aria-hidden={!isVisible}
       className={`absolute z-30 pointer-events-none flex justify-center transition-all duration-300 ease-out ${
         isVisible ? 'translate-y-0 opacity-100' : '-translate-y-20 opacity-0'
       }`}
     >
       <div
-        className={`pointer-events-auto w-full max-w-xl h-11 px-2 sm:px-2.5 rounded-2xl backdrop-blur-xl border flex items-center justify-between gap-2 shadow-2xl transition-all font-mono ${
+        className={`${isVisible ? 'pointer-events-auto' : 'pointer-events-none'} w-full max-w-xl h-11 px-2 sm:px-2.5 rounded-2xl backdrop-blur-xl border flex items-center justify-between gap-2 shadow-2xl transition-all font-mono ${
           isLight
             ? 'bg-white/95 border-slate-300/80 text-slate-800 shadow-slate-300/40'
             : 'bg-[#0d131a]/95 border-[#1e2a38] text-white shadow-black/80'

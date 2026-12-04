@@ -161,3 +161,94 @@ test('parseGPX excludes isolated 1-point speed spikes from top speedTraps', () =
   // Real sustained ~75.6 km/h run should beat the isolated 162 km/h 1-point glitch
   assert.ok(analysis.speedTraps[0].speedKmh < 90, `Isolated spike should not top speedTraps: ${analysis.speedTraps[0].speedKmh}`);
 });
+
+test('parseGPX skips invalid initial trackpoints without crashing on missing previous point', () => {
+  const gpx = `<?xml version="1.0" encoding="UTF-8"?>
+  <gpx version="1.1">
+    <trk><name>Null Island First Point</name><trkseg>
+      <trkpt lat="0" lon="0"><ele>100</ele><time>2026-09-19T06:00:00Z</time></trkpt>
+      <trkpt lat="18.5000" lon="73.8000"><ele>550</ele><time>2026-09-19T06:00:02Z</time></trkpt>
+      <trkpt lat="18.5005" lon="73.8000"><ele>555</ele><time>2026-09-19T06:00:04Z</time></trkpt>
+    </trkseg></trk>
+  </gpx>`;
+
+  const analysis = parseGPX(gpx);
+  assert.equal(analysis.points.length, 2);
+  assert.ok(analysis.totalDistanceKm > 0.04 && analysis.totalDistanceKm < 0.07);
+});
+
+test('parseGPX sanitizes NaN/negative/non-finite tags and preserves first-point recorded lean', () => {
+  const gpx = `<?xml version="1.0" encoding="UTF-8"?>
+  <gpx version="1.1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2">
+    <trk><name>Sanitized Tags</name><trkseg>
+      <trkpt lat="18.5000" lon="73.8000"><ele>abc</ele><sat>bad</sat><hdop>NaN</hdop><time>2026-09-19T06:00:00Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:speed>-5</gpxtpx:speed><gpxtpx:bearing>450</gpxtpx:bearing><gpxtpx:lean>-18.4</gpxtpx:lean></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="18.5003" lon="73.8000"><ele>560</ele><sat>9</sat><hdop>1.2</hdop><time>2026-09-19T06:00:02Z</time></trkpt>
+    </trkseg></trk>
+  </gpx>`;
+
+  const analysis = parseGPX(gpx);
+  assert.equal(analysis.points.length, 2);
+  assert.equal(analysis.points[0].ele, null);
+  assert.equal(analysis.points[0].sat, null);
+  assert.equal(analysis.points[0].hdop, null);
+  assert.equal(analysis.points[0].speed, 0);
+  assert.equal(analysis.points[0].bearing, 90);
+  assert.equal(analysis.points[0].estimatedLeanAngle, -18);
+  assert.equal(analysis.elevMinM, 560);
+  assert.equal(analysis.elevMaxM, 560);
+});
+
+import { exportPointsToGPX } from '../src/features/routes/gpxExporter.ts';
+
+test('exportPointsToGPX handles non-finite telemetry fields without throwing and skips invalid coordinates', () => {
+  const xml = exportPointsToGPX(
+    'Recovered & Rough <Ride>',
+    [
+      {
+        lat: 18.52,
+        lon: 73.85,
+        accuracy: 5,
+        speed: undefined as any,
+        speedKmh: 0,
+        heading: NaN as any,
+        altitude: Infinity as any,
+        timestamp: NaN as any,
+        leanAngle: Infinity as any,
+      },
+      {
+        lat: NaN,
+        lon: 73.86,
+        accuracy: 5,
+        speed: 10,
+        speedKmh: 36,
+        heading: 90,
+        altitude: 0,
+        timestamp: 1700000000000,
+      },
+      {
+        lat: 18.53,
+        lon: 73.86,
+        accuracy: 4,
+        speed: 12.5,
+        speedKmh: 45,
+        heading: 180,
+        altitude: 0,
+        timestamp: 1700000005000,
+        leanAngle: -14.2,
+      },
+    ],
+    [{ name: 'Chai & Halt', lat: 18.53, lon: 73.86, ele: NaN as any }]
+  );
+
+  assert.ok(xml.includes('Recovered &amp; Rough &lt;Ride&gt;'));
+  assert.ok(!xml.includes('NaN'));
+  assert.ok(!xml.includes('Infinity'));
+  assert.equal((xml.match(/<trkpt /g) || []).length, 2);
+  assert.ok(xml.includes('<ele>0.00</ele>'), 'Coastal 0m elevation should be preserved');
+
+  // exportAnalysisToGPX escapes malformed pt.time strings
+  const parsed = parseGPX(xml);
+  parsed.points[0].time = '2026-09-19<bad>&time';
+  const reExport = exportAnalysisToGPX(parsed);
+  assert.ok(reExport.includes('2026-09-19&lt;bad&gt;&amp;time'));
+});

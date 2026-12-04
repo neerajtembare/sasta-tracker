@@ -170,3 +170,39 @@ test('pullGarageFromGist fetches raw_url when GitHub Gist marks backup file trun
   assert.equal(getGarageRides()[0].name, 'Cross-Country Tour');
   clearAllGarageRides();
 });
+
+test('pullGarageFromGist fails cleanly instead of using truncated JSON when raw_url fetch fails', async t => {
+  resetTestEnvironment();
+  clearAllGarageRides();
+
+  const origFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  (globalThis as any).fetch = async (url: string) => {
+    if (url.includes('/raw/')) {
+      return {
+        ok: false,
+        status: 502,
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        files: {
+          'throttlelog_garage.json': {
+            truncated: true,
+            raw_url: 'https://gist.githubusercontent.com/u/id/raw/throttlelog_garage.json',
+            content: '{"rides":[]}',
+          },
+        },
+      }),
+    };
+  };
+
+  const res = await pullGarageFromGist('ghp_test_token', 'gist-large');
+  assert.equal(res.success, false);
+  assert.match(res.error || '', /502/);
+});

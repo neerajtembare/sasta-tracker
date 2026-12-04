@@ -102,3 +102,39 @@ test('crashDetector triggers GNSS dropout crash when GPS fixes cease after high-
     t.mock.timers.reset();
   }
 });
+
+test('crashDetector ignores non-finite sensors/speeds and stale (>8s) speed fallback', t => {
+  resetTestEnvironment();
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1700000400000 });
+
+  const detected: CrashEvent[] = [];
+  try {
+    crashDetector.setEnabled(true);
+    crashDetector.startListening(ev => detected.push(ev));
+
+    // Reject invalid negative / non-finite GPS speeds
+    crashDetector.updateGpsSpeed(-15);
+    crashDetector.updateGpsSpeed(NaN);
+    crashDetector.updateGpsSpeed(Infinity);
+
+    // Valid speed recorded, then 12 seconds pass without GPS updates (GPS gone before impact)
+    crashDetector.updateGpsSpeed(60);
+    t.mock.timers.tick(12000);
+
+    // Non-finite accelerometer payload is safely ignored
+    dispatchWindowEvent('devicemotion', {
+      accelerationIncludingGravity: { x: NaN, y: 0, z: 0 },
+    });
+
+    // High-G shake with 12s stale GPS speed must NOT falsely arm crash detection
+    dispatchWindowEvent('devicemotion', {
+      accelerationIncludingGravity: { x: 75, y: 0, z: 0 },
+    });
+
+    t.mock.timers.tick(5000);
+    assert.equal(detected.length, 0);
+  } finally {
+    crashDetector.stopListening();
+    t.mock.timers.reset();
+  }
+});

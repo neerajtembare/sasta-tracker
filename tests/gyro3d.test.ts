@@ -153,3 +153,42 @@ test('projectRollRateDegPerSec aligns roll rotationRate sign across portrait, ti
   assert.ok(Math.abs(landRightFwdRate - 20) < 0.1, `Expected +20 for landscape-right, got ${landRightFwdRate}`);
   clearSavedCalibration();
 });
+
+test('loadSavedCalibration rejects corrupted JSON/non-finite vectors and AutoMountCalibrator requires headingDelta while moving', () => {
+  resetTestEnvironment();
+  clearSavedCalibration();
+
+  localStorage.setItem('throttlelog_gyro_calibration_v1', '{bad-json');
+  assert.equal(loadSavedCalibration(), null);
+
+  localStorage.setItem('throttlelog_gyro_calibration_v1', JSON.stringify({
+    refBeta: 45,
+    refGamma: 0,
+    refAlpha: 0,
+    refScreenAngle: 0,
+    gx0: null,
+    gy0: 0.7,
+    gz0: 0.7,
+    detectedPose: 'portrait-upright',
+    source: 'manual',
+    calibratedAt: Date.now(),
+  }));
+  assert.equal(loadSavedCalibration(), null);
+
+  // Straight-cruise auto calibration must wait when GPS headingDeltaDeg is null
+  const calibrator = new AutoMountCalibrator();
+  let cal = null;
+  for (let i = 0; i < 12; i++) {
+    cal = calibrator.pushSample({
+      beta: 45,
+      gamma: 0,
+      screenAngle: 0,
+      totalRotRateDegSec: 0.5,
+      speedKmh: 50,
+      headingDeltaDeg: null,
+      nowMs: 1000 + i * 250,
+    }, null);
+    assert.equal(cal, null);
+  }
+  clearSavedCalibration();
+});

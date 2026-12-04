@@ -237,3 +237,42 @@ test('persistentVault serializes and non-destructively restores rides and profil
   assert.equal(getRiderProfile().callsign, 'UpdatedCallsign');
   clearAllGarageRides();
 });
+
+test('verifyGaragePin fails closed on corrupted PIN hash and importGarageBackup sanitizes non-finite metrics', () => {
+  resetTestEnvironment();
+  clearAllGarageRides();
+  setGaragePin(null);
+
+  localStorage.setItem('throttlelog_garage_pin_v2', 'corrupted-legacy-garbage');
+  assert.equal(hasGaragePin(), true);
+  assert.equal(verifyGaragePin(''), false);
+  assert.equal(verifyGaragePin('1234'), false);
+
+  const imported = importGarageBackup([
+    {
+      id: 98765,
+      name: 'Recovered Backup',
+      distanceKm: NaN,
+      maxSpeedKmh: Infinity,
+      avgSpeedKmh: -Infinity,
+      durationSeconds: NaN,
+      movingTimeSeconds: 'bad',
+      elevGainM: NaN,
+      gpxContent: '<gpx><trk/></gpx>',
+      createdAt: NaN,
+    },
+  ]);
+
+  assert.equal(imported.length, 1);
+  assert.equal(imported[0].id, '98765');
+  assert.equal(imported[0].distanceKm, 0);
+  assert.equal(imported[0].maxSpeedKmh, 0);
+  assert.equal(imported[0].avgSpeedKmh, undefined);
+  assert.equal(imported[0].durationSeconds, undefined);
+  assert.equal(imported[0].movingTimeSeconds, undefined);
+  assert.equal(imported[0].elevGainM, undefined);
+  assert.ok(Number.isFinite(imported[0].createdAt));
+
+  setGaragePin(null);
+  clearAllGarageRides();
+});

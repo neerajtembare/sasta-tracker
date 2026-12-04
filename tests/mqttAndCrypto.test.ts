@@ -213,3 +213,97 @@ test('SimpleMqttClient recovers cleanly when WebSocket stalls in CONNECTING stat
 
   client.destroy();
 });
+
+test('SimpleMqttClient ping watchdog detects zombie sockets and unsubscribe sends 0xA2 packet', async t => {
+  const origWebSocket = (globalThis as any).WebSocket;
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  const origSetInterval = globalThis.setInterval;
+  const origClearInterval = globalThis.clearInterval;
+  const origDateNow = Date.now;
+
+  let fakeNow = 1700001000000;
+  Date.now = () => fakeNow;
+
+  const sentFrames: Uint8Array[] = [];
+  const sockets: any[] = [];
+  class MockWebSocket {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSING = 2;
+    static CLOSED = 3;
+    readyState = MockWebSocket.CONNECTING;
+    binaryType = 'blob';
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: any) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    closedCount = 0;
+    constructor(_url: string) {
+      sockets.push(this);
+    }
+    send(data: any) {
+      if (data instanceof Uint8Array) sentFrames.push(data);
+    }
+    close() {
+      this.closedCount++;
+      this.readyState = MockWebSocket.CLOSED;
+      this.onclose?.();
+    }
+  }
+
+  let pingCallback: (() => void) | null = null;
+  (globalThis as any).WebSocket = MockWebSocket;
+  (globalThis as any).setInterval = (fn: () => void, ms: number) => {
+    if (ms === 4000) pingCallback = fn;
+    return 1 as any;
+  };
+  (globalThis as any).clearInterval = () => {
+    pingCallback = null;
+  };
+  (globalThis as any).setTimeout = () => 1 as any;
+  (globalThis as any).clearTimeout = () => {};
+
+  t.after(() => {
+    (globalThis as any).WebSocket = origWebSocket;
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+    globalThis.setInterval = origSetInterval;
+    globalThis.clearInterval = origClearInterval;
+    Date.now = origDateNow;
+  });
+
+  const client = new SimpleMqttClient({
+    clientId: 'tl_ping_test',
+    brokerUrls: ['wss://broker-a.example/mqtt'],
+  });
+  client.connect();
+  assert.equal(sockets.length, 1);
+
+  sockets[0].readyState = MockWebSocket.OPEN;
+  sockets[0].onopen?.();
+  // Deliver CONNACK (0x20 0x02 0x00 0x00) to start ping watchdog
+  sockets[0].onmessage?.({ data: new Uint8Array([0x20, 0x02, 0x00, 0x00]).buffer });
+  assert.ok(pingCallback, 'Ping watchdog interval should be registered after CONNACK');
+
+  // Verify UNSUBSCRIBE sends packet type 0xA2
+  client.unsubscribe('crew/room/loc');
+  assert.ok(sentFrames.some(f => f[0] === 0xa2), 'Expected MQTT UNSUBSCRIBE packet 0xA2');
+
+  // Advance +6.5s so PINGREQ is sent
+  fakeNow += 6500;
+  pingCallback!();
+  assert.ok(sentFrames.some(f => f[0] === 0xc0 && f[1] === 0x00), 'Expected PINGREQ packet');
+
+  // Advance +4s (under 8s deadline): socket stays open while waiting for PINGRESP
+  fakeNow += 4000;
+  pingCallback!();
+  assert.equal(sockets[0].closedCount, 0);
+
+  // Advance +4.5s (total 8.5s >= 8s deadline with no PINGRESP): socket must close & reconnect
+  fakeNow += 4500;
+  pingCallback!();
+  assert.equal(sockets[0].closedCount, 1);
+
+  client.destroy();
+});

@@ -74,3 +74,59 @@ test('parseGoogleMapsRoute parses API v1, legacy saddr/daddr, and multi-stop /di
   // 4. Non-route junk input rejected
   assert.equal(parseGoogleMapsRoute('not a url or route'), null);
 });
+
+import { resolveGoogleMapsRoute } from '../src/features/routes/googleMapsParser.ts';
+import { generateRoadRoute } from '../src/features/routes/routeGenerator.ts';
+
+test('resolveGoogleMapsRoute does not cache transient geocoding failures and generateRoadRoute validates coords & OSRM geometry', async () => {
+  const origFetch = globalThis.fetch;
+  let calls = 0;
+  try {
+    (globalThis as any).fetch = async () => {
+      calls++;
+      if (calls === 1) {
+        return { ok: false, status: 503, json: async () => [] };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [
+          { lat: '18.5521', lon: '73.9502', display_name: 'Kharadi, Pune' },
+        ],
+      };
+    };
+
+    const first = await resolveGoogleMapsRoute('Kharadi Bypass Pune');
+    assert.equal(first, null, 'HTTP 503 should fail cleanly without caching null');
+
+    const second = await resolveGoogleMapsRoute('Kharadi Bypass Pune');
+    assert.ok(second, 'Subsequent geocode attempt should succeed once upstream recovers');
+    assert.equal(second.destination.lat, 18.5521);
+    assert.equal(calls, 2);
+
+    // generateRoadRoute rejects non-finite coords
+    await assert.rejects(
+      () => generateRoadRoute({ lat: NaN, lon: 73.85 }, { lat: 18.44, lon: 73.42 }),
+      /Valid numeric start and destination coordinates/
+    );
+
+    // generateRoadRoute falls back cleanly if OSRM returns insufficient geometry points
+    (globalThis as any).fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        code: 'Ok',
+        routes: [{ geometry: { coordinates: [[73.85, 18.52]] }, distance: 1000, duration: 60, legs: [] }],
+      }),
+    });
+
+    const fallbackRoute = await generateRoadRoute(
+      { lat: 18.5204, lon: 73.8567 },
+      { lat: 18.44, lon: 73.42, name: 'Tamhini' }
+    );
+    assert.equal(fallbackRoute.isFallbackStraightLine, true);
+    assert.ok(fallbackRoute.analysis.points.length >= 2);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

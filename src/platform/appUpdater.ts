@@ -30,25 +30,35 @@ function parseSemVer(v: string): number[] {
 export function isNewerVersion(latest: string, current: string): boolean {
   const l = parseSemVer(latest);
   const c = parseSemVer(current);
-  for (let i = 0; i < 3; i++) {
-    if (l[i] > c[i]) return true;
-    if (l[i] < c[i]) return false;
+  const len = Math.max(l.length, c.length);
+  for (let i = 0; i < len; i++) {
+    const lv = l[i] ?? 0;
+    const cv = c[i] ?? 0;
+    if (lv > cv) return true;
+    if (lv < cv) return false;
   }
   return false;
 }
 
-export async function checkAppForUpdates(): Promise<AppUpdateCheckResult> {
+function isTrustedDownloadUrl(url: string): boolean {
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6000);
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 
+export async function checkAppForUpdates(): Promise<AppUpdateCheckResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6000);
+  try {
     const response = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
       signal: controller.signal,
       headers: {
         'Accept': 'application/vnd.github.v3+json',
       },
     });
-    clearTimeout(timeout);
 
     if (!response.ok) {
       return {
@@ -69,7 +79,7 @@ export async function checkAppForUpdates(): Promise<AppUpdateCheckResult> {
     let apkDownload = DIRECT_APK_DOWNLOAD_URL;
     if (Array.isArray(data.assets) && data.assets.length > 0) {
       const releaseAsset = data.assets.find((a: any) => a.name && a.name.endsWith('.apk') && !a.name.includes('debug'));
-      if (releaseAsset?.browser_download_url) {
+      if (releaseAsset?.browser_download_url && isTrustedDownloadUrl(releaseAsset.browser_download_url)) {
         apkDownload = releaseAsset.browser_download_url;
       }
     }
@@ -92,5 +102,7 @@ export async function checkAppForUpdates(): Promise<AppUpdateCheckResult> {
       releaseName: `ThrottleLog v${CURRENT_APP_VERSION}`,
       downloadUrl: DIRECT_APK_DOWNLOAD_URL,
     };
+  } finally {
+    clearTimeout(timeout);
   }
 }

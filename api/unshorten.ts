@@ -309,6 +309,18 @@ export default async function handler(req: IncomingMessage & { query?: Record<st
       break;
     }
 
+    const finalParsed = new URL(current);
+    if (
+      finalParsed.protocol !== 'https:' ||
+      finalParsed.username ||
+      finalParsed.password ||
+      finalParsed.port !== '' ||
+      !isAllowedGoogleHost(finalParsed.hostname)
+    ) {
+      sendJson(res, 422, { error: 'Resolved URL left trusted Google domains' });
+      return;
+    }
+
     sendJson(res, 200, { resolvedUrl: current });
   } catch (err: any) {
     const isTimeout = err?.name === 'AbortError';

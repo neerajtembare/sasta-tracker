@@ -348,6 +348,7 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
         float ax = event.values[0];
         float ay = event.values[1];
         float az = event.values[2];
+        if (!Float.isFinite(ax) || !Float.isFinite(ay) || !Float.isFinite(az)) return;
         double magMs2 = Math.sqrt(ax * ax + ay * ay + az * az);
         double gForce = magMs2 / 9.80665;
 
@@ -356,7 +357,10 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
             synchronized (stateLock) {
                 snapshotLoc = lastLocation;
             }
-            float speedKmh = (snapshotLoc != null && snapshotLoc.hasSpeed()) ? snapshotLoc.getSpeed() * 3.6f : 0f;
+            boolean hasFreshSpeedFix = lastGpsFixTimestamp > 0 && (now - lastGpsFixTimestamp) <= GPS_STALE_CUTOFF_MS;
+            float speedKmh = (hasFreshSpeedFix && snapshotLoc != null && snapshotLoc.hasSpeed() && Float.isFinite(snapshotLoc.getSpeed()))
+                ? snapshotLoc.getSpeed() * 3.6f
+                : 0f;
             if (speedKmh >= 18f) {
                 final double peakRounded = Math.round(gForce * 10.0) / 10.0;
                 final double preRounded = Math.round(speedKmh);

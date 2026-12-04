@@ -72,3 +72,26 @@ export function applyBaseMapTileLayer(
 
   return { baseLayer, overlayLayer };
 }
+
+const SafeCanvas = L.Canvas.extend({
+  _redraw(this: any) {
+    // Leaflet 1.9's _updatePaths() invokes _redraw() synchronously and nulls _redrawRequest
+    // without cancelling any queued animation frame, which can fire after _destroyContainer() deletes _ctx.
+    if (!this._ctx || !this._map) {
+      this._redrawRequest = null;
+      return;
+    }
+    if (this._redrawRequest) {
+      L.Util.cancelAnimFrame(this._redrawRequest);
+      this._redrawRequest = null;
+    }
+    return (L.Canvas.prototype as any)._redraw.call(this);
+  },
+});
+
+/**
+ * Returns a Leaflet Canvas renderer that cancels pending animation frames cleanly before unmounting.
+ */
+export function createSafeCanvasRenderer(options?: L.RendererOptions): L.Canvas {
+  return new (SafeCanvas as any)(options);
+}

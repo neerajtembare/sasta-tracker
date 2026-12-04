@@ -55,15 +55,23 @@ export function speakAlert(text: string, options: SpeakOptions = {}): void {
       }
 
       if (options.onEnd) {
-        utterance.onend = () => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
           options.onEnd?.();
         };
+        utterance.onend = finish;
+        utterance.onerror = finish;
       }
 
       window.speechSynthesis.speak(utterance);
+    } else {
+      options.onEnd?.();
     }
   } catch (err) {
     console.warn('Browser SpeechSynthesis alert warning:', err);
+    options.onEnd?.();
   }
 }
 

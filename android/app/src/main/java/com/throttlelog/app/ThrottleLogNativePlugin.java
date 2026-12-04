@@ -149,6 +149,10 @@ public class ThrottleLogNativePlugin extends Plugin {
             if (audioManager == null) return;
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest != null) {
+                    audioManager.abandonAudioFocusRequest(audioFocusRequest);
+                    audioFocusRequest = null;
+                }
                 AudioAttributes playbackAttributes = new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -175,7 +179,9 @@ public class ThrottleLogNativePlugin extends Plugin {
         try {
             if (audioManager == null) return;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
-                audioManager.abandonAudioFocusRequest(audioFocusRequest);
+                AudioFocusRequest req = audioFocusRequest;
+                audioFocusRequest = null;
+                audioManager.abandonAudioFocusRequest(req);
             } else {
                 audioManager.abandonAudioFocus(null);
             }
@@ -731,7 +737,7 @@ public class ThrottleLogNativePlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("fine", hasFine);
         ret.put("coarse", hasCoarse);
-        ret.put("granted", hasFine || hasCoarse);
+        ret.put("granted", hasFine);
         call.resolve(ret);
     }
 
@@ -962,7 +968,12 @@ public class ThrottleLogNativePlugin extends Plugin {
                                     if (m.find()) {
                                         String found = m.group(1);
                                         if (found != null && found.startsWith("https://")) {
-                                            current = found;
+                                            try {
+                                                URL foundUrl = new URL(found);
+                                                if ("https".equalsIgnoreCase(foundUrl.getProtocol()) && isAllowedGoogleMapsHost(foundUrl.getHost())) {
+                                                    current = found;
+                                                }
+                                            } catch (Exception ignored) {}
                                         } else {
                                             String latStr = null;
                                             String lonStr = null;

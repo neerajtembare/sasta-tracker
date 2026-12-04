@@ -218,7 +218,11 @@ class PttVoiceRecorder {
 
         const reader = new FileReader();
         reader.onloadend = () => {
-          const result = reader.result as string;
+          const result = typeof reader.result === 'string' ? reader.result : '';
+          if (!result) {
+            resolve(null);
+            return;
+          }
           // Extract pure base64 without data URI prefix
           const base64 = result.includes(',') ? result.split(',')[1] : result;
           resolve({
@@ -250,13 +254,23 @@ class PttVoiceRecorder {
 
   private cleanup() {
     this.isRecording = false;
+    const recorder = this.mediaRecorder;
+    this.mediaRecorder = null;
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {}
+      }
+    }
     if (this.stream) {
       try {
         this.stream.getTracks().forEach(t => t.stop());
       } catch {}
       this.stream = null;
     }
-    this.mediaRecorder = null;
     this.chunks = [];
   }
 }
@@ -265,19 +279,21 @@ export const pttRecorder = new PttVoiceRecorder();
 
 let currentAudioEl: HTMLAudioElement | null = null;
 
+export function isValidVoiceBlastPayload(audioBase64: string, mimeType: string = 'audio/webm'): boolean {
+  if (!audioBase64 || audioBase64.length > 140_000) return false;
+  const cleanMime = (mimeType || 'audio/webm').trim();
+  return (
+    /^audio\/(?:webm|mp4|aac|ogg|wav)(?:\s*;\s*codecs=(?:"[a-z0-9.,_\s-]+"|[a-z0-9.,_-]+))?$/i.test(cleanMime) &&
+    /^[A-Za-z0-9+/=]+$/.test(audioBase64)
+  );
+}
+
 /**
  * Automatically plays an incoming voice blast from another rider through helmet intercom.
  */
 export async function playVoiceBlastAudio(audioBase64: string, mimeType: string = 'audio/webm'): Promise<void> {
-  if (typeof window === 'undefined' || !audioBase64) return;
+  if (typeof window === 'undefined' || !isValidVoiceBlastPayload(audioBase64, mimeType)) return;
   const cleanMime = (mimeType || 'audio/webm').trim();
-  if (
-    audioBase64.length > 140_000 ||
-    !/^audio\/(?:webm|mp4|aac|ogg|wav)(?:\s*;\s*codecs=[a-z0-9.,_-]+)?$/i.test(cleanMime) ||
-    !/^[A-Za-z0-9+/=]+$/.test(audioBase64)
-  ) {
-    return;
-  }
 
   try {
     // Request Android native audio focus so background music ducks in Bluetooth helmet intercom
@@ -304,15 +320,10 @@ export async function playVoiceBlastAudio(audioBase64: string, mimeType: string 
 
     audio.volume = 1.0;
 
-    try {
-      await audio.play();
-    } catch (playErr) {
-      nativeAbandonAudioFocus().catch(() => {});
-      console.warn('Voice blast autoplay blocked or deferred by browser policy:', playErr);
-      return;
-    }
-
+    let endedOrErrored = false;
     audio.onended = () => {
+      if (endedOrErrored) return;
+      endedOrErrored = true;
       nativeAbandonAudioFocus().catch(() => {});
       playRadioSquelch('close');
       if (currentAudioEl === audio) {
@@ -321,11 +332,27 @@ export async function playVoiceBlastAudio(audioBase64: string, mimeType: string 
     };
 
     audio.onerror = () => {
+      if (endedOrErrored) return;
+      endedOrErrored = true;
       nativeAbandonAudioFocus().catch(() => {});
       if (currentAudioEl === audio) {
         currentAudioEl = null;
       }
     };
+
+    try {
+      await audio.play();
+    } catch (playErr) {
+      if (!endedOrErrored) {
+        endedOrErrored = true;
+        nativeAbandonAudioFocus().catch(() => {});
+      }
+      if (currentAudioEl === audio) {
+        currentAudioEl = null;
+      }
+      console.warn('Voice blast autoplay blocked or deferred by browser policy:', playErr);
+      return;
+    }
   } catch (err) {
     nativeAbandonAudioFocus().catch(() => {});
     console.warn('Voice blast audio playback failed:', err);

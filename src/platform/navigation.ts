@@ -33,7 +33,12 @@ function launchUrlWithVisibilityFallback(primaryUrl: string, webFallbackUrl: str
   }, 1000);
 }
 
+function isValidNavCoord(lat: number, lon: number): boolean {
+  return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+}
+
 export function openGoogleMapsNavigation(lat: number, lon: number, label?: string): void {
+  if (!isValidNavCoord(lat, lon)) return;
   const isAndroid = typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
   const isIOS = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent);
 
@@ -56,6 +61,7 @@ export function openGoogleMapsNavigation(lat: number, lon: number, label?: strin
 }
 
 export function openGoogleMapsRoute(originLat: number, originLon: number, destLat: number, destLon: number): void {
+  if (!isValidNavCoord(originLat, originLon) || !isValidNavCoord(destLat, destLon)) return;
   const cleanOrigin = `${originLat.toFixed(6)},${originLon.toFixed(6)}`;
   const cleanDest = `${destLat.toFixed(6)},${destLon.toFixed(6)}`;
   const isAndroid = typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
@@ -64,7 +70,7 @@ export function openGoogleMapsRoute(originLat: number, originLon: number, destLa
   if (isAndroid) {
     launchUrlWithVisibilityFallback(`google.navigation:q=${cleanDest}&mode=d`, webUrl);
   } else {
-    window.open(`https://www.google.com/maps/dir/?api=1&origin=${cleanOrigin}&destination=${cleanDest}&travelmode=driving`, '_blank', 'noopener,noreferrer');
+    window.open(webUrl, '_blank', 'noopener,noreferrer');
   }
 }
 
@@ -73,8 +79,9 @@ export function openGoogleMapsMultiStop(
   waypoints?: Array<{ lat: number; lon: number; name?: string }>,
   origin?: { lat: number; lon: number; name?: string } | null
 ): void {
+  if (!isValidNavCoord(destination.lat, destination.lon)) return;
   const cleanStops = (waypoints || []).filter(
-    w => !isNaN(w.lat) && !isNaN(w.lon) && !(w.lat === 0 && w.lon === 0)
+    w => isValidNavCoord(w.lat, w.lon) && !(w.lat === 0 && w.lon === 0)
   );
   if (cleanStops.length === 0 && !origin) {
     openGoogleMapsNavigation(destination.lat, destination.lon, destination.name);
@@ -87,7 +94,7 @@ export function openGoogleMapsMultiStop(
     destination: destStr,
     travelmode: 'driving',
   });
-  if (origin && !isNaN(origin.lat) && !isNaN(origin.lon) && !(origin.lat === 0 && origin.lon === 0)) {
+  if (origin && isValidNavCoord(origin.lat, origin.lon) && !(origin.lat === 0 && origin.lon === 0)) {
     params.set('origin', `${origin.lat.toFixed(6)},${origin.lon.toFixed(6)}`);
   }
   if (cleanStops.length > 0) {
@@ -95,39 +102,15 @@ export function openGoogleMapsMultiStop(
   }
 
   const mapsUrl = `https://www.google.com/maps/dir/?${params.toString()}`;
-  const isAndroid = typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
-  if (isAndroid) {
-    let fallbackTimer: any = null;
-    const cleanup = () => {
-      if (fallbackTimer) {
-        clearTimeout(fallbackTimer);
-        fallbackTimer = null;
-      }
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('pagehide', cleanup);
-    };
-    const onVisibilityChange = () => {
-      if (document.hidden) cleanup();
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('pagehide', cleanup, { once: true });
-
-    const popup = window.open(mapsUrl, '_blank', 'noopener,noreferrer');
-    if (!popup) {
-      const a = document.createElement('a');
-      a.href = mapsUrl;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-    }
-
-    fallbackTimer = setTimeout(() => {
-      cleanup();
-    }, 1200);
-  } else {
-    window.open(mapsUrl, '_blank', 'noopener,noreferrer');
+  const popup = window.open(mapsUrl, '_blank', 'noopener,noreferrer');
+  if (!popup && typeof document !== 'undefined') {
+    const a = document.createElement('a');
+    a.href = mapsUrl;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
   }
 }
 

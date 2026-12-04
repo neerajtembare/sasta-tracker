@@ -32,12 +32,14 @@ export const PUNE_GHATS_BOUNDS: LatLngBounds = {
 // Convert lat/lng to Slippy Map tile coordinates { x, y } at given zoom
 export function latLngToTile(lat: number, lng: number, zoom: number): { x: number; y: number } {
   const n = Math.pow(2, zoom);
-  const rad = (lat * Math.PI) / 180;
-  const x = Math.floor(((lng + 180) / 360) * n);
+  const safeLat = Math.max(-85.05112878, Math.min(85.05112878, Number.isFinite(lat) ? lat : 0));
+  const safeLng = Number.isFinite(lng) ? lng : 0;
+  const rad = (safeLat * Math.PI) / 180;
+  const x = Math.floor(((safeLng + 180) / 360) * n);
   const y = Math.floor(((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n);
   return {
-    x: Math.max(0, Math.min(n - 1, x)),
-    y: Math.max(0, Math.min(n - 1, y)),
+    x: Number.isFinite(x) ? Math.max(0, Math.min(n - 1, x)) : 0,
+    y: Number.isFinite(y) ? Math.max(0, Math.min(n - 1, y)) : 0,
   };
 }
 

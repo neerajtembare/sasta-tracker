@@ -282,7 +282,9 @@ function isShortGoogleMapsUrl(u: string): boolean {
 async function resolveViaVercelApi(url: string): Promise<string> {
   const encoded = encodeURIComponent(url);
   const endpoints: string[] = [];
-  if (typeof window !== 'undefined' && window.location?.origin?.includes('vercel.app')) {
+  if (Capacitor.isNativePlatform()) {
+    endpoints.push(`https://throttlelog.vercel.app/api/unshorten?url=${encoded}`);
+  } else if (typeof window !== 'undefined' && window.location?.origin?.includes('vercel.app')) {
     endpoints.push(`/api/unshorten?url=${encoded}`);
   } else {
     endpoints.push(`/api/unshorten?url=${encoded}`, `https://throttlelog.vercel.app/api/unshorten?url=${encoded}`);
@@ -441,7 +443,12 @@ export async function addNativeCrashListener(
   return null;
 }
 
-const pendingTtsCallbacks = new Map<string, () => void>();
+interface PendingTtsCallback {
+  done: () => void;
+  cancel: () => void;
+}
+
+const pendingTtsCallbacks = new Map<string, PendingTtsCallback>();
 let ttsListenerRegistered = false;
 
 async function ensureNativeTtsListener(): Promise<void> {
@@ -451,9 +458,9 @@ async function ensureNativeTtsListener(): Promise<void> {
     await NativeBridge.addListener('onTtsDone', (data: { utteranceId?: string }) => {
       const id = data?.utteranceId;
       if (id && pendingTtsCallbacks.has(id)) {
-        const cb = pendingTtsCallbacks.get(id)!;
+        const entry = pendingTtsCallbacks.get(id)!;
         pendingTtsCallbacks.delete(id);
-        cb();
+        entry.done();
       }
     });
   } catch {
@@ -478,20 +485,25 @@ export async function nativeSpeak(
       if (onEnd) {
         if (utteranceId) {
           let finished = false;
-          const safetyTimer = setTimeout(() => {
-            if (!finished) {
-              finished = true;
-              pendingTtsCallbacks.delete(utteranceId);
-              onEnd();
-            }
-          }, 15000);
-
-          pendingTtsCallbacks.set(utteranceId, () => {
+          const finish = () => {
             if (!finished) {
               finished = true;
               clearTimeout(safetyTimer);
+              pendingTtsCallbacks.delete(utteranceId);
               onEnd();
             }
+          };
+          const safetyTimer = setTimeout(finish, 15000);
+
+          pendingTtsCallbacks.set(utteranceId, {
+            done: finish,
+            cancel: () => {
+              if (!finished) {
+                finished = true;
+                clearTimeout(safetyTimer);
+                pendingTtsCallbacks.delete(utteranceId);
+              }
+            },
           });
         } else {
           onEnd();
@@ -507,7 +519,11 @@ export async function nativeSpeak(
 export async function nativeStopSpeaking(): Promise<void> {
   if (Capacitor.isNativePlatform()) {
     try {
+      const pending = Array.from(pendingTtsCallbacks.values());
       pendingTtsCallbacks.clear();
+      for (const entry of pending) {
+        entry.cancel();
+      }
       await NativeBridge.stopSpeaking();
     } catch (e) {
       console.warn('Native TTS stop warning:', e);
@@ -521,7 +537,7 @@ export async function requestNativeMicrophonePermission(): Promise<boolean> {
       const res = await NativeBridge.requestMicrophonePermission();
       return !!res.granted;
     } catch (e) {
-      return true;
+      return false;
     }
   }
   return true;

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { AppTheme, RideAnalysis } from '../../shared/types';
+import { AppTheme, RideAnalysis, UnitSystem } from '../../shared/types';
+import type { TurnNavigationControls } from '../routes/useTurnNavigation';
 import { 
   GroupMemberInfo, 
   SosAlert, 
@@ -58,7 +59,9 @@ interface CrewDashboardProps {
   onStopRecording?: () => void;
   totalDistanceMeters?: number;
   activeRoute?: RideAnalysis | null;
+  turnNavigation?: TurnNavigationControls;
   onClearActiveRoute?: () => void;
+  unitSystem?: UnitSystem;
   isOnRadar?: boolean;
   onToggleRadar?: (enable?: boolean) => void;
   onSendVoiceBlast?: (audioBase64: string, durationMs: number, mimeType?: string) => void;
@@ -108,7 +111,9 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
   onStopRecording,
   totalDistanceMeters = 0,
   activeRoute = null,
+  turnNavigation,
   onClearActiveRoute,
+  unitSystem = 'metric',
   isOnRadar = true,
   onToggleRadar,
   onSendVoiceBlast,
@@ -405,7 +410,9 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
         onTriggerSos={onTriggerSos}
         onCancelSos={onCancelSos}
         activeRoute={activeRoute}
+        turnNavigation={turnNavigation}
         onClearActiveRoute={onClearActiveRoute}
+        unitSystem={unitSystem}
         onSelectRider={(id) => setFocusedRiderId(id)}
         onShareWhatsApp={handleShareWhatsApp}
         onSendCallout={onSendCallout}

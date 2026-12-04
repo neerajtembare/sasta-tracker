@@ -9,7 +9,6 @@ import { FirstLaunchNameModal } from '../features/onboarding/FirstLaunchNameModa
 import { PermissionsModal } from '../features/onboarding/PermissionsModal';
 import { RideCalibrationModal } from '../features/analysis/RideCalibrationModal';
 import { RideDetailsEditorModal } from '../features/analysis/RideDetailsEditorModal';
-import { SoloRideStartModal } from '../features/onboarding/SoloRideStartModal';
 import { StopEditorModal } from '../features/analysis/StopEditorModal';
 
 const GarageModal = lazy(() => import('../features/garage/GarageModal').then(m => ({ default: m.GarageModal })));
@@ -38,7 +37,6 @@ interface AppModalHostProps {
   isDiagnosticsOpen: boolean;
   isDownloadModalOpen: boolean;
   isPermissionsModalOpen: boolean;
-  isSoloRideModalOpen: boolean;
   isProfileModalOpen: boolean;
   isGoogleMapsModalOpen: boolean;
   crashModalEvent: CrashEvent | null;
@@ -52,7 +50,6 @@ interface AppModalHostProps {
   isTrackingActive: boolean;
   roomCode: string;
   myLocation: { lat: number; lon: number } | null;
-  mountMode: 'handlebar' | 'pocket';
   mountOrientation: 'auto' | 'portrait' | 'landscape';
   isVoiceBlastMuted: boolean;
   onCloseGarage: () => void;
@@ -66,7 +63,6 @@ interface AppModalHostProps {
   onCloseDiagnostics: () => void;
   onCloseDownloadModal: () => void;
   onClosePermissionsModal: () => void;
-  onCloseSoloRideModal: () => void;
   onCloseProfileModal: () => void;
   onCloseGoogleMapsModal: () => void;
   onClearSharedIntentText: () => void;
@@ -96,7 +92,6 @@ interface AppModalHostProps {
   onConfirmCrashSos: () => void;
   onSaveRiderProfile: (name: string, bike?: string, color?: string) => void;
   onSetBackgroundMode: (mode: BackgroundTrackingMode) => void;
-  onStartSoloRideWithOptions: (options: { mountMode: 'handlebar' | 'pocket'; view: 'map' | 'cockpit' }) => void;
   onStartGpsTracking: () => void;
   onToggleRadar: (enable: boolean) => void;
   onJoinRoom: (code: string) => void;
@@ -125,7 +120,6 @@ export const AppModalHost: React.FC<AppModalHostProps> = props => {
     isDiagnosticsOpen,
     isDownloadModalOpen,
     isPermissionsModalOpen,
-    isSoloRideModalOpen,
     isProfileModalOpen,
     isGoogleMapsModalOpen,
     crashModalEvent,
@@ -139,7 +133,6 @@ export const AppModalHost: React.FC<AppModalHostProps> = props => {
     isTrackingActive,
     roomCode,
     myLocation,
-    mountMode,
     mountOrientation,
     isVoiceBlastMuted,
     onCloseGarage,
@@ -153,7 +146,6 @@ export const AppModalHost: React.FC<AppModalHostProps> = props => {
     onCloseDiagnostics,
     onCloseDownloadModal,
     onClosePermissionsModal,
-    onCloseSoloRideModal,
     onCloseProfileModal,
     onCloseGoogleMapsModal,
     onClearSharedIntentText,
@@ -176,7 +168,6 @@ export const AppModalHost: React.FC<AppModalHostProps> = props => {
     onConfirmCrashSos,
     onSaveRiderProfile,
     onSetBackgroundMode,
-    onStartSoloRideWithOptions,
     onStartGpsTracking,
     onToggleRadar,
     onJoinRoom,
@@ -330,14 +321,6 @@ export const AppModalHost: React.FC<AppModalHostProps> = props => {
         onClose={onClosePermissionsModal}
         theme={theme}
         onApplyBackgroundMode={onSetBackgroundMode}
-      />
-
-      <SoloRideStartModal
-        isOpen={isSoloRideModalOpen}
-        onClose={onCloseSoloRideModal}
-        onStartSoloRide={onStartSoloRideWithOptions}
-        currentMountMode={mountMode}
-        theme={theme}
       />
 
       {isProfileModalOpen && (

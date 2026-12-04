@@ -27,6 +27,7 @@ import { useGroupRide } from './features/crew/useGroupRide';
 import { useGPS } from './features/cockpit/useGPS';
 import { parseGPX } from './features/routes/gpxParser';
 import { exportAnalysisToGPX, exportPointsToGPX } from './features/routes/gpxExporter';
+import { useTurnNavigation } from './features/routes/useTurnNavigation';
 import { triggerHaptic } from './platform/audioChimes';
 import {
   startNativeRadarKeepAlive,
@@ -198,7 +199,6 @@ export default function App() {
   const [isCompareModalOpen, setIsCompareModalOpen] = useState<boolean>(false);
   const [isCloudSyncOpen, setIsCloudSyncOpen] = useState<boolean>(false);
   const [isPermissionsModalOpen, setIsPermissionsModalOpen] = useState<boolean>(false);
-  const [isSoloRideModalOpen, setIsSoloRideModalOpen] = useState<boolean>(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
   const [isGoogleMapsModalOpen, setIsGoogleMapsModalOpen] = useState<boolean>(false);
   const [sharedIntentText, setSharedIntentText] = useState<string | null>(null);
@@ -221,7 +221,6 @@ export default function App() {
     { key: 'cloud', open: isCloudSyncOpen, close: () => setIsCloudSyncOpen(false) },
     { key: 'download', open: isDownloadModalOpen, close: () => setIsDownloadModalOpen(false) },
     { key: 'permissions', open: isPermissionsModalOpen, close: () => setIsPermissionsModalOpen(false) },
-    { key: 'solo', open: isSoloRideModalOpen, close: () => setIsSoloRideModalOpen(false) },
     { key: 'gmaps', open: isGoogleMapsModalOpen, close: () => setIsGoogleMapsModalOpen(false) },
     { key: 'diagnostics', open: isDiagnosticsOpen, close: () => setIsDiagnosticsOpen(false) },
     { key: 'stop', open: isStopEditorOpen, close: () => setIsStopEditorOpen(false) },
@@ -232,7 +231,7 @@ export default function App() {
     { key: 'compare', open: isCompareModalOpen, close: () => setIsCompareModalOpen(false) },
   ], [
     isProfileModalOpen, isGarageOpen, isCloudSyncOpen, isDownloadModalOpen, isPermissionsModalOpen,
-    isSoloRideModalOpen, isGoogleMapsModalOpen, isDiagnosticsOpen, isStopEditorOpen,
+    isGoogleMapsModalOpen, isDiagnosticsOpen, isStopEditorOpen,
     isRideNameEditorOpen, isCalibrationOpen, isShareModalOpen, isReportModalOpen, isCompareModalOpen,
   ]);
 
@@ -342,6 +341,24 @@ export default function App() {
   const [analysisSubTab, setAnalysisSubTab] = useState<AnalysisSubTab>('map');
   const [focusedCoordinate, setFocusedCoordinate] = useState<{ lat: number; lon: number; label?: string } | null>(null);
   const [crashModalEvent, setCrashModalEvent] = useState<CrashEvent | null>(null);
+  const turnNavigation = useTurnNavigation({
+    activeRoute: analysis,
+    currentCoords: gps.currentCoords,
+    currentSpeedKmh: gps.currentSpeedKmh,
+    gpsAccuracy: gps.gpsAccuracy,
+    suppressVoice: Boolean(crashModalEvent || groupRide.sosAlert),
+    onReplaceRoute: useCallback((updatedRoute: RideAnalysis) => {
+      isLocallyInitiatedRouteRef.current = groupRide.isOnRadar;
+      lastBroadcastRouteKeyRef.current = null;
+      setAnalysis(updatedRoute);
+      setCurrentRideId(null);
+      setScrubIndex(null);
+      showSessionNotice(`Route recalculated (${updatedRoute.totalDistanceKm} km remaining).`, 4000);
+    }, [groupRide.isOnRadar, showSessionNotice]),
+    onRerouteError: useCallback((msg: string) => {
+      showSessionNotice(msg, 4000);
+    }, [showSessionNotice]),
+  });
 
   // High-G Impact & Crash Detection Listener (DOM WebView sensors + Native Android Foreground Accelerometer)
   useEffect(() => {
@@ -862,11 +879,6 @@ export default function App() {
       5000
     );
   }, [controls, gps.isTrackingActive, groupRide, handleStartRecording, setCurrentTab, showSessionNotice]);
-
-  const handleStartSoloRideWithOptions = useCallback((options: { mountMode: 'handlebar' | 'pocket'; view: 'map' | 'cockpit' }) => {
-    setIsSoloRideModalOpen(false);
-    startSoloRideFlow(options.mountMode, options.view);
-  }, [startSoloRideFlow]);
 
   const handleRouteGeneratedFromGoogleMaps = useCallback((route: RideAnalysis, shouldBroadcastToCrew: boolean) => {
     const canBroadcast = shouldBroadcastToCrew && groupRide.isOnRadar;
@@ -1458,6 +1470,7 @@ export default function App() {
                 onSwitchToMap={() => setCurrentTab('crew')}
                 onGoToDashboard={() => setCurrentTab('home')}
                 activeRoute={analysis}
+                turnNavigation={turnNavigation}
                 onClearActiveRoute={handleClearActiveRoute}
                 onOpenGoogleMapsImport={() => setIsGoogleMapsModalOpen(true)}
               />
@@ -1499,7 +1512,9 @@ export default function App() {
                   onStopRecording={handleStopAndSaveRecording}
                   totalDistanceMeters={gps.totalDistanceMeters}
                   activeRoute={analysis}
+                  turnNavigation={turnNavigation}
                   onClearActiveRoute={handleClearActiveRoute}
+                  unitSystem={unitSystem}
                   isOnRadar={groupRide.isOnRadar}
                   onToggleRadar={groupRide.toggleOnRadar}
                   isTrackingActive={gps.isTrackingActive}
@@ -1564,7 +1579,6 @@ export default function App() {
         isDiagnosticsOpen={isDiagnosticsOpen}
         isDownloadModalOpen={isDownloadModalOpen}
         isPermissionsModalOpen={isPermissionsModalOpen}
-        isSoloRideModalOpen={isSoloRideModalOpen}
         isProfileModalOpen={isProfileModalOpen}
         isGoogleMapsModalOpen={isGoogleMapsModalOpen}
         crashModalEvent={crashModalEvent}
@@ -1578,7 +1592,6 @@ export default function App() {
         isTrackingActive={gps.isTrackingActive}
         roomCode={groupRide.roomCode}
         myLocation={myLocation || (gps.currentCoords ? { lat: gps.currentCoords.lat, lon: gps.currentCoords.lon } : null)}
-        mountMode={gps.mountMode}
         mountOrientation={gps.mountOrientation}
         isVoiceBlastMuted={groupRide.isVoiceBlastMuted}
         onCloseGarage={() => setIsGarageOpen(false)}
@@ -1592,7 +1605,6 @@ export default function App() {
         onCloseDiagnostics={() => setIsDiagnosticsOpen(false)}
         onCloseDownloadModal={() => setIsDownloadModalOpen(false)}
         onClosePermissionsModal={() => setIsPermissionsModalOpen(false)}
-        onCloseSoloRideModal={() => setIsSoloRideModalOpen(false)}
         onCloseProfileModal={() => setIsProfileModalOpen(false)}
         onCloseGoogleMapsModal={() => setIsGoogleMapsModalOpen(false)}
         onClearSharedIntentText={() => setSharedIntentText(null)}
@@ -1615,7 +1627,6 @@ export default function App() {
         onConfirmCrashSos={handleConfirmCrashSos}
         onSaveRiderProfile={(name, bike, color) => groupRide.updateRiderName(name, bike, color)}
         onSetBackgroundMode={setBackgroundMode}
-        onStartSoloRideWithOptions={handleStartSoloRideWithOptions}
         onStartGpsTracking={() => controls.startGpsTracking()}
         onToggleRadar={turningOn => groupRide.toggleOnRadar(turningOn)}
         onJoinRoom={code => groupRide.joinRoom(code)}

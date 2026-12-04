@@ -11,7 +11,9 @@ import {
 import { useGPS, GPSState, GPSControls } from './useGPS';
 import { exportPointsToGPX, downloadFile } from '../routes/gpxExporter';
 import { calculateNavGuidance } from '../routes/routeGenerator';
-import { openActiveRouteNavigation } from '../../platform/navigation';
+import { advanceTurnNavigation, createInitialTurnNavigatorState } from '../routes/turnNavigator';
+import { TurnNavBanner } from '../routes/TurnNavBanner';
+import type { TurnNavigationControls } from '../routes/useTurnNavigation';
 import {
   Play,
   Pause,
@@ -30,8 +32,6 @@ import {
   Download,
   Eye,
   EyeOff,
-  Navigation,
-  Flag,
   Target,
   X,
   Check,
@@ -68,6 +68,7 @@ interface LiveCockpitLoggerProps {
   onSwitchToMap?: () => void;
   onGoToDashboard?: () => void;
   activeRoute?: RideAnalysis | null;
+  turnNavigation?: TurnNavigationControls;
   onClearActiveRoute?: () => void;
   onOpenGoogleMapsImport?: () => void;
 }
@@ -96,6 +97,7 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
   onSwitchToMap,
   onGoToDashboard,
   activeRoute = null,
+  turnNavigation,
   onClearActiveRoute,
   onOpenGoogleMapsImport,
 }) => {
@@ -455,23 +457,23 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 text-xs shrink-0">
-            {/* Set Destination Target from Google Maps Link */}
-            {onOpenGoogleMapsImport && !activeRoute && (
+            {/* Set or Change Destination Target from Google Maps Link */}
+            {onOpenGoogleMapsImport && (
               <button
                 type="button"
                 onClick={() => {
                   triggerHaptic(20);
                   onOpenGoogleMapsImport();
                 }}
-                aria-label="Set Destination Target from Google Maps"
+                aria-label={activeRoute ? 'Change Destination Target from Google Maps' : 'Set Destination Target from Google Maps'}
                 className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all active:scale-95 ${isLight
                   ? 'border-cyan-300 bg-cyan-50 hover:bg-cyan-100 text-cyan-800'
                   : 'border-cyan-500/40 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300'
                   }`}
-                title="Set Destination Target from Google Maps"
+                title={activeRoute ? 'Change Destination Target from Google Maps' : 'Set Destination Target from Google Maps'}
               >
                 <Target className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Destination</span>
+                <span className="hidden sm:inline">{activeRoute ? 'Change Dest' : 'Destination'}</span>
               </button>
             )}
 
@@ -545,73 +547,36 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
           </div>
         )}
 
-        {/* Active Google Maps / Target Route Navigation Capsule */}
+        {/* Active Google Maps / Turn-by-Turn Route Navigation Banner */}
         {activeRoute && activeRoute.points && activeRoute.points.length > 0 && (() => {
           const destPt = activeRoute.points[activeRoute.points.length - 1];
-          const guidance = calculateNavGuidance(gps.currentCoords, destPt, gps.currentHeading);
+          const fallbackGuidance = calculateNavGuidance(gps.currentCoords, destPt, gps.currentHeading);
+          const resolvedTurnGuidance = turnNavigation
+            ? turnNavigation.guidance
+            : (activeRoute.turnSteps && activeRoute.turnSteps.length > 0
+                ? advanceTurnNavigation(
+                    createInitialTurnNavigatorState(activeRoute),
+                    activeRoute,
+                    gps.currentCoords
+                      ? { lat: gps.currentCoords.lat, lon: gps.currentCoords.lon, speedKmh: gps.currentSpeedKmh, accuracy: gps.gpsAccuracy }
+                      : null
+                  ).guidance
+                : null);
+
           return (
-            <div className={`p-2 sm:p-2.5 landscape:py-1 landscape:px-2 rounded-xl sm:rounded-2xl border flex items-center justify-between gap-2 shadow-lg animate-in fade-in duration-200 ${isLight ? 'bg-cyan-50 border-cyan-300 text-slate-900' : 'bg-cyan-950/40 border-cyan-500/50 text-white'
-              }`}>
-              <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-                <div className="w-7 h-7 sm:w-8 sm:h-8 landscape:w-6 landscape:h-6 rounded-lg sm:rounded-xl bg-cyan-400 text-slate-950 flex items-center justify-center font-bold text-xs sm:text-sm shrink-0 shadow-md">
-                  {guidance ? guidance.directionArrow : <Flag className="w-3.5 h-3.5" />}
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 truncate">
-                    <Flag className={`w-3 h-3 shrink-0 ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`} />
-                    <span className="font-bold text-xs landscape:text-[11px] truncate">{activeRoute.name || 'Target Destination'}</span>
-                  </div>
-                  <div className={`flex items-center gap-2 text-[11px] landscape:text-[10px] font-mono telemetry-num ${isLight ? 'text-cyan-800' : 'text-cyan-400'}`}>
-                    {guidance ? (
-                      <>
-                        <span className="font-black text-xs sm:text-sm landscape:text-xs">
-                          {guidance.distanceRemainingKm.toFixed(1)} km
-                        </span>
-                        <span className="opacity-75">• {guidance.targetBearing}°</span>
-                      </>
-                    ) : (
-                      <span>{activeRoute.totalDistanceKm.toFixed(1)} km</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic(20);
-                    openActiveRouteNavigation(activeRoute);
-                  }}
-                  className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl border text-[10px] sm:text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all active:scale-95 ${isLight
-                    ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 border-cyan-400'
-                    : 'bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border-cyan-500/40'
-                    }`}
-                  title="Open Google Maps Turn-by-Turn Navigation"
-                >
-                  <Navigation className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                  <span className="hidden xs:inline">Maps Nav</span>
-                </button>
-
-                {onClearActiveRoute && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerHaptic(20);
-                      onClearActiveRoute();
-                    }}
-                    aria-label="Cancel Route Target"
-                    className={`p-1 sm:p-1.5 rounded-lg sm:rounded-xl border transition-colors cursor-pointer ${isLight
-                      ? 'border-slate-300 text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                      : 'border-slate-700 text-slate-400 hover:text-white hover:bg-slate-800'
-                      }`}
-                    title="Cancel Route Target"
-                  >
-                    <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  </button>
-                )}
-              </div>
-            </div>
+            <TurnNavBanner
+              activeRoute={activeRoute}
+              guidance={resolvedTurnGuidance}
+              fallbackGuidance={fallbackGuidance}
+              isNavVoiceMuted={turnNavigation?.isNavVoiceMuted}
+              onToggleNavVoiceMuted={turnNavigation?.toggleNavVoiceMuted}
+              isRerouting={turnNavigation?.isRerouting}
+              onReroute={turnNavigation?.triggerReroute}
+              onClearActiveRoute={onClearActiveRoute}
+              theme={theme}
+              unitSystem={unitSystem}
+              isCleanHud={isCleanHud}
+            />
           );
         })()}
 

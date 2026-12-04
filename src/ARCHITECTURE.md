@@ -39,8 +39,9 @@ Every file in `src/` belongs to a single domain folder so active features and de
 - `src/features/routes/` — **Internal GPX Serialization & Google Maps Routes**
   - `gpxParser.ts`, `gpxExporter.ts` — GPX ride codec used internally by Garage, telemetry analysis, & export
   - `googleMapsParser.ts`, `routeGenerator.ts`, `GoogleMapsImportModal.tsx` — Multi-stop Google Maps link resolver + OSRM routing
+  - `turnNavigator.ts`, `useTurnNavigation.ts`, `TurnNavBanner.tsx` — Step-by-step turn progression, off-route detection, & helmet TTS alerts
 - `src/features/onboarding/` — **Home Dashboard & First-Launch Flows**
-  - `LandingView.tsx`, `SoloRideStartModal.tsx`, `PermissionsModal.tsx`, `FirstLaunchNameModal.tsx`, `FaqAndArchitecture.tsx`
+  - `LandingView.tsx`, `PermissionsModal.tsx`, `FirstLaunchNameModal.tsx`, `FaqAndArchitecture.tsx`
 - `src/features/settings/` — **Settings & APK Releases**
   - `RiderProfileModal.tsx` — Categorized Settings menu (Profile, Tracking/Safety, Audio/Mount, Offline Maps/Backup, APK)
   - `DownloadAppModal.tsx` — Direct Android APK update checker & crew installer share

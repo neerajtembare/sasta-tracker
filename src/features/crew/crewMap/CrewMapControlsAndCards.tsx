@@ -134,7 +134,7 @@ export const CrewMapFloatingControls: React.FC<CrewMapFloatingControlsProps> = (
   <div
     style={{
       bottom: hasActiveRoute
-        ? 'max(8.25rem, calc(var(--safe-bottom, 0px) + 7.95rem))'
+        ? 'max(9.1rem, calc(var(--safe-bottom, 0px) + 8.8rem))'
         : 'max(4.5rem, calc(var(--safe-bottom, 0px) + 4.2rem))',
       right: 'max(0.75rem, var(--safe-right, 0px))',
     }}

@@ -203,7 +203,7 @@ export const HeroTelemetry: React.FC<HeroTelemetryProps> = ({
                 id="btn-hero-compare"
                 type="button"
                 onClick={onOpenCompare}
-                className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 text-xs font-sans font-bold rounded-lg border transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1 text-xs font-sans font-bold rounded-lg border transition-all cursor-pointer ${
                   isLight
                     ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100 shadow-xs'
                     : 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25 shadow-xs'

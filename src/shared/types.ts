@@ -70,6 +70,18 @@ export interface RideSplit {
   elevGainM: number;
 }
 
+export interface RouteTurnStep {
+  instruction: string;
+  distanceMeters: number;
+  durationSeconds: number;
+  name: string;
+  type?: string;
+  modifier?: string;
+  exit?: number;
+  location: [number, number]; // [lon, lat] GeoJSON order from OSRM
+  cumulativeDistanceKm?: number;
+}
+
 export interface RideAnalysis {
   name: string;
   points: TrackPoint[];
@@ -102,6 +114,8 @@ export interface RideAnalysis {
   pitStops: PitStop[];
   speedTraps: SpeedTrap[];
   splits?: RideSplit[];
+  turnSteps?: RouteTurnStep[];
+  isFallbackStraightLine?: boolean;
   boundingBox?: {
     minLat: number;
     maxLat: number;

@@ -15,17 +15,17 @@ import {
   Users,
   ChevronUp,
   ChevronDown,
-  Navigation,
   X,
   Battery,
   Share2,
-  Route as RouteIcon,
   Radio,
   Shuffle,
   Check,
 } from 'lucide-react';
 import { triggerHaptic, playWarningChime } from '../../platform/audioChimes';
-import { openActiveRouteNavigation } from '../../platform/navigation';
+import { calculateNavGuidance } from '../routes/routeGenerator';
+import { TurnNavBanner } from '../routes/TurnNavBanner';
+import type { TurnNavigationControls } from '../routes/useTurnNavigation';
 import { GroupMemberInfo, SosAlert, DEFAULT_SQUAD_NAME } from './useGroupRide';
 import { AppTheme, UnitSystem, RideAnalysis } from '../../shared/types';
 import { convertSpeed, convertDistance } from '../../shared/units';
@@ -49,6 +49,7 @@ interface ConvoyBottomStripProps {
   onTriggerSos: () => void;
   onCancelSos?: () => void;
   activeRoute?: RideAnalysis | null;
+  turnNavigation?: TurnNavigationControls;
   onClearActiveRoute?: () => void;
   onSelectRider?: (riderId: string) => void;
   onShareWhatsApp?: () => void;
@@ -79,6 +80,7 @@ export const ConvoyBottomStrip: React.FC<ConvoyBottomStripProps> = ({
   onTriggerSos,
   onCancelSos,
   activeRoute,
+  turnNavigation,
   onClearActiveRoute,
   onSelectRider,
   onShareWhatsApp,
@@ -89,6 +91,7 @@ export const ConvoyBottomStrip: React.FC<ConvoyBottomStripProps> = ({
   trailedRiderId = null,
   onTrailRider,
   theme = 'dark',
+  unitSystem = 'metric',
 }) => {
   const isLight = theme === 'light';
   const [isExpanded, setIsExpanded] = useState(false);
@@ -196,46 +199,26 @@ export const ConvoyBottomStrip: React.FC<ConvoyBottomStripProps> = ({
     >
       <div className="pointer-events-auto w-full max-w-xl space-y-1.5 font-sans">
 
-        {/* Optional Active Route Bar */}
-        {activeRoute && (
-          <div className={`px-3 py-1.5 rounded-xl backdrop-blur-md border flex items-center justify-between text-xs shadow-lg transition-all ${
-            isLight ? 'bg-white/95 border-cyan-400 text-slate-800' : 'bg-slate-950/92 border-cyan-500/50 text-white'
-          }`}>
-            <div className="flex items-center gap-2 truncate">
-              <RouteIcon className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`} />
-              <span className="font-bold truncate">{activeRoute.name || 'Route'}</span>
-              <span className={`font-bold font-mono telemetry-num shrink-0 ${isLight ? 'text-cyan-700' : 'text-cyan-400'}`}>
-                ({activeRoute.totalDistanceKm.toFixed(1)} km)
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(25);
-                  openActiveRouteNavigation(activeRoute);
-                }}
-                className="h-7 px-2.5 rounded-lg bg-cyan-400 text-slate-950 font-black text-[11px] flex items-center gap-1 cursor-pointer transition-all active:scale-95"
-              >
-                <Navigation className="w-3 h-3" />
-                <span>Google Maps</span>
-              </button>
-              {onClearActiveRoute && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic(20);
-                    onClearActiveRoute();
-                  }}
-                  aria-label="Clear active route"
-                  className={`p-1 rounded-lg cursor-pointer transition-colors ${isLight ? 'hover:bg-slate-200 text-slate-500 hover:text-slate-900' : 'hover:bg-white/10 text-slate-400 hover:text-white'}`}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-        )}
+        {/* Active Route & Turn-by-Turn Navigation Banner */}
+        {activeRoute && activeRoute.points && activeRoute.points.length > 0 && (() => {
+          const destPt = activeRoute.points[activeRoute.points.length - 1];
+          const fallbackGuidance = calculateNavGuidance(_myLocation, destPt);
+          return (
+            <TurnNavBanner
+              compact
+              activeRoute={activeRoute}
+              guidance={turnNavigation?.guidance || null}
+              fallbackGuidance={fallbackGuidance}
+              isNavVoiceMuted={turnNavigation?.isNavVoiceMuted}
+              onToggleNavVoiceMuted={turnNavigation?.toggleNavVoiceMuted}
+              isRerouting={turnNavigation?.isRerouting}
+              onReroute={turnNavigation?.triggerReroute}
+              onClearActiveRoute={onClearActiveRoute}
+              theme={theme}
+              unitSystem={unitSystem}
+            />
+          );
+        })()}
 
         {/* Expanded Convoy Roster / Squad Code Panel */}
         {isExpanded && (

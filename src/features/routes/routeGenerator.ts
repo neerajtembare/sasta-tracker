@@ -1,14 +1,69 @@
-import { RideAnalysis, TrackPoint, Segment, PitStop } from '../../shared/types';
+import { RideAnalysis, TrackPoint, Segment, PitStop, RouteTurnStep } from '../../shared/types';
 import { haversineDistance, calculateForwardBearing } from './gpxParser';
 
-export interface RouteTurnStep {
-  instruction: string;
-  distanceMeters: number;
-  durationSeconds: number;
-  name: string;
-  type?: string;
-  modifier?: string;
-  location: [number, number]; // [lon, lat]
+export type { RouteTurnStep };
+
+const MODIFIER_LABELS: Record<string, string> = {
+  'uturn': 'Make a U-turn',
+  'sharp right': 'Turn sharp right',
+  'right': 'Turn right',
+  'slight right': 'Keep slight right',
+  'straight': 'Continue straight',
+  'slight left': 'Keep slight left',
+  'left': 'Turn left',
+  'sharp left': 'Turn sharp left',
+};
+
+/**
+ * Formats an OSRM maneuver into concise, readable UI and helmet-TTS copy.
+ */
+export function formatManeuverInstruction(
+  type?: string,
+  modifier?: string,
+  roadName?: string,
+  exit?: number
+): string {
+  const cleanRoad = (roadName || '').trim();
+  const roadSuffix = cleanRoad ? ` onto ${cleanRoad}` : '';
+  const modKey = (modifier || '').toLowerCase();
+  const baseTurn = MODIFIER_LABELS[modKey];
+
+  switch ((type || '').toLowerCase()) {
+    case 'depart':
+      return cleanRoad ? `Head out on ${cleanRoad}` : 'Depart along route';
+    case 'arrive':
+      return cleanRoad ? `Arrive at ${cleanRoad}` : 'Arrive at destination';
+    case 'roundabout':
+    case 'rotary':
+    case 'roundabout turn': {
+      const exitLabel = exit && Number.isFinite(exit) && exit > 0
+        ? `Take exit ${exit} at roundabout`
+        : 'Enter roundabout';
+      return `${exitLabel}${roadSuffix}`;
+    }
+    case 'exit roundabout':
+    case 'exit rotary':
+      return `Exit roundabout${roadSuffix}`;
+    case 'fork':
+      if (modKey.includes('left')) return `Keep left at fork${roadSuffix}`;
+      if (modKey.includes('right')) return `Keep right at fork${roadSuffix}`;
+      return `Continue at fork${roadSuffix}`;
+    case 'merge':
+      return `${baseTurn ? baseTurn.replace('Turn', 'Merge').replace('Keep', 'Merge') : 'Merge'}${roadSuffix}`;
+    case 'off ramp':
+    case 'on ramp': {
+      const label = (type || '').toLowerCase() === 'off ramp' ? 'Take exit ramp' : 'Take ramp';
+      return `${label}${modKey && baseTurn ? ` (${modKey})` : ''}${roadSuffix}`;
+    }
+    case 'end of road':
+      return `${baseTurn || 'Turn at end of road'}${roadSuffix}`;
+    case 'new name':
+    case 'continue':
+      return cleanRoad ? `Continue on ${cleanRoad}` : (baseTurn || 'Continue straight');
+    default:
+      if (baseTurn) return `${baseTurn}${roadSuffix}`;
+      return cleanRoad ? `Continue onto ${cleanRoad}` : 'Continue on route';
+  }
 }
 
 export interface RouteStopInput {
@@ -125,21 +180,35 @@ export async function generateRoadRoute(
         const totalDurationSeconds = Math.round(route.duration);
 
         const steps: RouteTurnStep[] = [];
+        let cumulativeStepMeters = 0;
         if (Array.isArray(route.legs)) {
           for (const leg of route.legs) {
             if (leg && Array.isArray(leg.steps)) {
               for (const s of leg.steps) {
+                const stepDistMeters = Math.round(Number(s.distance) || 0);
+                const maneuverType = s.maneuver?.type;
+                const maneuverModifier = s.maneuver?.modifier;
+                const maneuverExit = typeof s.maneuver?.exit === 'number' ? s.maneuver.exit : undefined;
+                const roadName = s.name || '';
                 steps.push({
-                  instruction: s.maneuver?.type 
-                    ? `${s.maneuver.type} ${s.maneuver.modifier || ''}`.trim()
-                    : s.name || 'Continue',
-                  distanceMeters: Math.round(s.distance),
-                  durationSeconds: Math.round(s.duration),
-                  name: s.name || '',
-                  type: s.maneuver?.type,
-                  modifier: s.maneuver?.modifier,
-                  location: s.maneuver?.location || [0, 0],
+                  instruction: formatManeuverInstruction(
+                    maneuverType,
+                    maneuverModifier,
+                    roadName,
+                    maneuverExit
+                  ),
+                  distanceMeters: stepDistMeters,
+                  durationSeconds: Math.round(Number(s.duration) || 0),
+                  name: roadName,
+                  type: maneuverType,
+                  modifier: maneuverModifier,
+                  ...(maneuverExit !== undefined ? { exit: maneuverExit } : {}),
+                  location: Array.isArray(s.maneuver?.location) && s.maneuver.location.length >= 2
+                    ? [s.maneuver.location[0], s.maneuver.location[1]]
+                    : [0, 0],
+                  cumulativeDistanceKm: Number((cumulativeStepMeters / 1000).toFixed(3)),
                 });
+                cumulativeStepMeters += stepDistMeters;
               }
             }
           }
@@ -212,6 +281,8 @@ export async function generateRoadRoute(
           pitStops,
           speedTraps: [],
           splits: [],
+          turnSteps: steps,
+          isFallbackStraightLine: false,
         };
 
         return {
@@ -297,6 +368,18 @@ function generateDirectLineFallback(
     elevLoss: 0,
   };
 
+  const fallbackSteps: RouteTurnStep[] = [
+    {
+      instruction: `Head directly toward ${name}`,
+      distanceMeters: Math.round(totalDistKm * 1000),
+      durationSeconds: estSeconds,
+      name,
+      type: 'arrive',
+      location: [destination.lon, destination.lat],
+      cumulativeDistanceKm: 0,
+    },
+  ];
+
   const analysis: RideAnalysis = {
     name,
     points,
@@ -323,19 +406,13 @@ function generateDirectLineFallback(
     pitStops,
     speedTraps: [],
     splits: [],
+    turnSteps: fallbackSteps,
+    isFallbackStraightLine: true,
   };
 
   return {
     analysis,
-    steps: [
-      {
-        instruction: `Direct route to ${name}`,
-        distanceMeters: Math.round(totalDistKm * 1000),
-        durationSeconds: estSeconds,
-        name,
-        location: [destination.lon, destination.lat],
-      },
-    ],
+    steps: fallbackSteps,
     isFallbackStraightLine: true,
     destinationName: name,
     destinationCoords: destination,

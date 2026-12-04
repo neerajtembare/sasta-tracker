@@ -705,7 +705,12 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
 
   // ─── Update "YOU" Marker (Optimized, Lag-Free with Delta Rendering) ───
   useEffect(() => {
-    if (!mapInstanceRef.current || !myLocation) {
+    if (
+      !mapInstanceRef.current ||
+      !myLocation ||
+      !Number.isFinite(myLocation.lat) ||
+      !Number.isFinite(myLocation.lon)
+    ) {
       if (myMarkerRef.current) {
         myMarkerRef.current.remove();
         myMarkerRef.current = null;
@@ -874,7 +879,9 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
     const map = mapInstanceRef.current;
 
     // When Solo Private mode (!isOnRadar), hide other riders completely from the full map
-    const visibleMembers = isOnRadar ? members : [];
+    const visibleMembers = isOnRadar
+      ? members.filter(m => Boolean(m.location && Number.isFinite(m.location.lat) && Number.isFinite(m.location.lon)))
+      : [];
 
     // Remove obsolete markers
     memberMarkersRef.current.forEach((marker, id) => {

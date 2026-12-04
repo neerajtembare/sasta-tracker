@@ -127,3 +127,33 @@ test('getBearingDeltaDeg wraps cleanly across north and getAdaptiveBroadcastInte
   assert.equal(getAdaptiveBroadcastIntervalMs(12, 6, 3), 1500);  // Steady moderate ride
   assert.equal(getAdaptiveBroadcastIntervalMs(0.5, 1, 0), 3000); // Parked / idle
 });
+
+test('upsertRiderMotionState preserves prior valid state when non-finite sample arrives', () => {
+  const t0 = 3_000_000;
+  const initial = upsertRiderMotionState(
+    undefined,
+    {
+      lat: 18.5204,
+      lon: 73.8567,
+      speedKmh: 50,
+      bearing: 90,
+      isMoving: true,
+      isStale: false,
+    },
+    t0
+  );
+  const preserved = upsertRiderMotionState(
+    initial,
+    {
+      lat: NaN,
+      lon: Infinity,
+      speedKmh: 0,
+      bearing: null,
+      isMoving: false,
+      isStale: true,
+    },
+    t0 + 500
+  );
+  assert.equal(preserved.targetLat, 18.5204);
+  assert.equal(preserved.targetLon, 73.8567);
+});

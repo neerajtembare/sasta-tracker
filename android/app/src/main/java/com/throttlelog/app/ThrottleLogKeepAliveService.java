@@ -68,7 +68,7 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
     private double potentialImpactPeakG = 0.0;
     private double potentialImpactPreSpeedKmh = 0.0;
     private long impactCooldownUntil = 0;
-    private boolean isListening = false;
+    private volatile boolean isListening = false;
     private double totalDistanceMeters = 0.0;
     private Location lastLocation = null;
     private Location lastGpsHardwareFix = null;
@@ -381,11 +381,12 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
             synchronized (stateLock) {
                 lastGpsHardwareFix = new Location(location);
             }
-        } else if (!isFused && LocationManager.NETWORK_PROVIDER.equals(provider)) {
-            if (now - lastGpsFixTimestamp < 4500) {
+        } else if ((isFused && !hasGoodAccuracy) || (!isFused && LocationManager.NETWORK_PROVIDER.equals(provider))) {
+            if (lastGpsFixTimestamp > 0 && now - lastGpsFixTimestamp < 4500) {
                 return;
             }
-            if (location.hasAccuracy() && location.getAccuracy() > 35.0f) {
+            float maxCoarseAcc = isFused ? 65.0f : 35.0f;
+            if (location.hasAccuracy() && location.getAccuracy() > maxCoarseAcc) {
                 return;
             }
         }

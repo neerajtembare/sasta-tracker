@@ -385,7 +385,7 @@ export const RideDiagnosticsModal: React.FC<RideDiagnosticsModalProps> = ({
                   <div className={`p-3 rounded-xl border ${statBoxBg}`}>
                     <span className={`text-[10px] block uppercase ${subText}`}>Elevation Range</span>
                     <strong className="text-sm sm:text-base font-bold">
-                      {analysis.elevMinM !== null ? `${analysis.elevMinM.toFixed(0)}m` : '0m'} – {analysis.elevMaxM !== null ? `${analysis.elevMaxM.toFixed(0)}m` : '—'}
+                      {analysis.elevMinM !== null ? `${analysis.elevMinM.toFixed(0)}m` : '—'} – {analysis.elevMaxM !== null ? `${analysis.elevMaxM.toFixed(0)}m` : '—'}
                     </strong>
                     <span className={`text-[10px] block mt-0.5 ${subText}`}>Min to max alt</span>
                   </div>
@@ -576,17 +576,18 @@ export const RideDiagnosticsModal: React.FC<RideDiagnosticsModalProps> = ({
                         : isLight ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30';
                       const statusLabel = isStopped ? 'Stopped' : isSlow ? 'Slow' : 'Moving';
                       const firstPt = s.points[0];
+                      const segmentNumber = (s.index ?? idx) + 1;
 
                       return (
                         <tr
-                          key={s.index || idx}
+                          key={s.index ?? idx}
                           className={`transition-colors ${
                             isLight
                               ? `hover:bg-slate-100/80 ${idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}`
                               : `hover:bg-slate-800/30 ${idx % 2 === 0 ? '' : 'bg-slate-900/20'}`
                           }`}
                         >
-                          <td className={`p-2.5 font-bold ${subText}`}>{idx + 1}</td>
+                          <td className={`p-2.5 font-bold ${subText}`}>{segmentNumber}</td>
                           <td className="p-2.5 font-bold">
                             {s.distanceKm >= 1 ? `${s.distanceKm.toFixed(2)} km` : `${Math.round(s.distanceKm * 1000)} m`}
                           </td>
@@ -609,8 +610,18 @@ export const RideDiagnosticsModal: React.FC<RideDiagnosticsModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => {
-                                  onSelectCoordinate?.(firstPt.lat, firstPt.lon, `Segment #${idx + 1}`);
-                                  const globalIdx = analysis.points.findIndex(p => p.lat === firstPt.lat && p.lon === firstPt.lon);
+                                  onSelectCoordinate?.(firstPt.lat, firstPt.lon, `Segment #${segmentNumber}`);
+                                  let globalIdx = analysis.points.indexOf(firstPt);
+                                  if (globalIdx < 0) {
+                                    let offset = 0;
+                                    for (const seg of analysis.segments) {
+                                      if (seg.index === s.index) {
+                                        globalIdx = offset;
+                                        break;
+                                      }
+                                      offset += seg.points.length;
+                                    }
+                                  }
                                   if (globalIdx >= 0 && onScrubToIndex) onScrubToIndex(globalIdx);
                                   onClose();
                                 }}

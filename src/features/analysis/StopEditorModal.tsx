@@ -60,9 +60,10 @@ export const StopEditorModal: React.FC<StopEditorModalProps> = ({
   const [durationMinutes, setDurationMinutes] = useState<number>(
     stopToEdit ? Math.max(1, Math.round(stopToEdit.durationSeconds / 60)) : 15
   );
-  const [distanceKm, setDistanceKm] = useState<number>(
-    stopToEdit ? stopToEdit.distanceKm : (defaultPoint ? defaultPoint.distanceFromStartKm : 0)
-  );
+  const initialDistanceKm = stopToEdit
+    ? stopToEdit.distanceKm
+    : (defaultPoint ? defaultPoint.distanceFromStartKm : 0);
+  const [distanceKmInput, setDistanceKmInput] = useState<string>(initialDistanceKm.toFixed(1));
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   React.useEffect(() => {
@@ -71,7 +72,8 @@ export const StopEditorModal: React.FC<StopEditorModalProps> = ({
       setName(stopToEdit ? stopToEdit.name : (defaultPoint ? `Stop at ${defaultPoint.distanceFromStartKm.toFixed(1)} km` : 'Chai & Snack Break'));
       setNotes(stopToEdit?.notes || '');
       setDurationMinutes(stopToEdit ? Math.max(1, Math.round(stopToEdit.durationSeconds / 60)) : 15);
-      setDistanceKm(stopToEdit ? stopToEdit.distanceKm : (defaultPoint ? defaultPoint.distanceFromStartKm : 0));
+      const nextDist = stopToEdit ? stopToEdit.distanceKm : (defaultPoint ? defaultPoint.distanceFromStartKm : 0);
+      setDistanceKmInput(nextDist.toFixed(1));
       setConfirmDelete(false);
     }
   }, [isOpen, stopToEdit, defaultPoint]);
@@ -79,6 +81,8 @@ export const StopEditorModal: React.FC<StopEditorModalProps> = ({
   if (!isOpen) return null;
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedDist = parseFloat(distanceKmInput);
+    const safeDist = Number.isFinite(parsedDist) ? parsedDist : initialDistanceKm;
 
     const stop: PitStop = {
       id: stopToEdit ? stopToEdit.id : `stop-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -86,7 +90,7 @@ export const StopEditorModal: React.FC<StopEditorModalProps> = ({
       name: name.trim() || 'Quick Stop',
       notes: notes.trim() || undefined,
       durationSeconds: Math.max(60, durationMinutes * 60),
-      distanceKm: Math.min(totalDistanceKm, Math.max(0, distanceKm)),
+      distanceKm: Math.min(totalDistanceKm, Math.max(0, safeDist)),
       lat: stopToEdit ? stopToEdit.lat : (defaultPoint ? defaultPoint.lat : 0),
       lon: stopToEdit ? stopToEdit.lon : (defaultPoint ? defaultPoint.lon : 0),
       ele: stopToEdit ? stopToEdit.ele : (defaultPoint ? defaultPoint.ele : null),
@@ -245,8 +249,8 @@ export const StopEditorModal: React.FC<StopEditorModalProps> = ({
                 step="0.1"
                 min="0"
                 max={totalDistanceKm || 1000}
-                value={distanceKm.toFixed(1)}
-                onChange={(e) => setDistanceKm(parseFloat(e.target.value) || 0)}
+                value={distanceKmInput}
+                onChange={(e) => setDistanceKmInput(e.target.value)}
                 className={`w-28 px-3 py-2 border rounded-xl font-mono text-sm focus:outline-none ${inputBg}`}
               />
               <span className={`font-mono text-xs ${subTextColor}`}>km from start (Total: {totalDistanceKm.toFixed(1)} km)</span>

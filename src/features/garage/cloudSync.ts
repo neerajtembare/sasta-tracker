@@ -136,13 +136,17 @@ async function readRidesFromGistPayload(gistJson: any, token: string): Promise<a
   if (!backupFile) return null;
 
   let rawContent: string = typeof backupFile.content === 'string' ? backupFile.content : '';
-  if (backupFile.truncated && backupFile.raw_url) {
+  if (backupFile.truncated) {
+    if (!backupFile.raw_url) {
+      throw new Error('Cloud backup file is truncated and missing a download URL.');
+    }
     const rawRes = await fetch(backupFile.raw_url, {
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
-    if (rawRes.ok) {
-      rawContent = await rawRes.text();
+    if (!rawRes.ok) {
+      throw new Error(`Failed to download full cloud backup (${rawRes.status})`);
     }
+    rawContent = await rawRes.text();
   }
   if (!rawContent.trim()) return null;
 
@@ -538,8 +542,13 @@ export async function importEncryptedGarage(jsonString: string, password: string
     throw new Error('Web Cryptography API is not supported in this browser.');
   }
 
-  const payload = JSON.parse(jsonString);
-  if (!payload.salt || !payload.iv || !payload.data) {
+  let payload: any;
+  try {
+    payload = JSON.parse(jsonString);
+  } catch {
+    throw new Error('Invalid encrypted backup file format.');
+  }
+  if (!payload || !payload.salt || !payload.iv || !payload.data) {
     throw new Error('Invalid encrypted backup file format.');
   }
 

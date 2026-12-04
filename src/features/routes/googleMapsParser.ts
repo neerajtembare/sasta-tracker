@@ -609,6 +609,7 @@ export async function geocodePlaceName(query: string): Promise<ParsedDestination
   }
 
   let result: ParsedDestination | null = null;
+  let shouldCacheResult = false;
   const runRequest = async (): Promise<void> => {
     const now = Date.now();
     const waitMs = NOMINATIM_MIN_INTERVAL_MS - (now - lastNominatimRequestAt);
@@ -630,17 +631,20 @@ export async function geocodePlaceName(query: string): Promise<ParsedDestination
       });
       if (!resp.ok) return;
       const data = await resp.json();
-      if (Array.isArray(data) && data.length > 0) {
-        const item = data[0];
-        const lat = parseFloat(item.lat);
-        const lon = parseFloat(item.lon);
-        if (isValidCoord(lat, lon)) {
-          result = {
-            name: item.display_name?.split(',')[0] || clean,
-            lat,
-            lon,
-            rawText: clean,
-          };
+      if (Array.isArray(data)) {
+        shouldCacheResult = true;
+        if (data.length > 0) {
+          const item = data[0];
+          const lat = parseFloat(item.lat);
+          const lon = parseFloat(item.lon);
+          if (isValidCoord(lat, lon)) {
+            result = {
+              name: item.display_name?.split(',')[0] || clean,
+              lat,
+              lon,
+              rawText: clean,
+            };
+          }
         }
       }
     } catch (e) {
@@ -655,11 +659,13 @@ export async function geocodePlaceName(query: string): Promise<ParsedDestination
   nominatimQueue = ticket.catch(() => {});
   await ticket;
 
-  if (geocodeCache.size >= 50) {
-    const firstKey = geocodeCache.keys().next().value;
-    if (firstKey !== undefined) geocodeCache.delete(firstKey);
+  if (shouldCacheResult) {
+    if (geocodeCache.size >= 50) {
+      const firstKey = geocodeCache.keys().next().value;
+      if (firstKey !== undefined) geocodeCache.delete(firstKey);
+    }
+    geocodeCache.set(cacheKey, result);
   }
-  geocodeCache.set(cacheKey, result);
   return result;
 }
 
@@ -716,8 +722,13 @@ export async function resolveGoogleMapsRoute(
   const titleFromText = extractTitleFromText(cleanInput);
   const routeHintFromText = extractSharedRouteHintFromText(cleanInput);
 
-  // 1. If there's a short / redirect URL, ALWAYS resolve it first so multi-stop /dir/ URLs aren't bypassed
-  if (url && isShortOrRedirectGoogleUrl(url)) {
+  // 1. If there's a short / redirect URL, resolve it first (skip network unshorten if URL already carries direct pin coords)
+  const hasDirectCoordPin = Boolean(
+    url &&
+    !/(maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/|share\.google|consent\.google)/i.test(url) &&
+    parseGoogleMapsCoordinates(url) !== null
+  );
+  if (url && isShortOrRedirectGoogleUrl(url) && !hasDirectCoordPin) {
     let resolvedUrl: string | null = null;
     if (nativeUnshorten) {
       try {
@@ -812,8 +823,13 @@ export async function resolveGoogleMapsRoute(
     }
   }
 
-  // 5. Try geocoding raw place name / address if it isn't an unresolvable URL
-  if (!url && !cleanInput.startsWith('http://') && !cleanInput.startsWith('https://')) {
+  // 5. Try geocoding raw place name / address if it isn't an unresolvable URL (and wasn't already queried as titleFromText)
+  if (
+    !url &&
+    !cleanInput.startsWith('http://') &&
+    !cleanInput.startsWith('https://') &&
+    (!titleFromText || titleFromText.toLowerCase() !== cleanInput.toLowerCase())
+  ) {
     const geo = await geocodePlaceName(cleanInput);
     if (geo) {
       const destWp: RouteWaypoint = { name: geo.name, lat: geo.lat, lon: geo.lon };

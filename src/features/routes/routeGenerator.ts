@@ -73,10 +73,18 @@ export async function generateRoadRoute(
   destination: { lat: number; lon: number; name?: string },
   options?: GenerateRoadRouteOptions
 ): Promise<GeneratedRouteResult> {
+  if (
+    !Number.isFinite(start.lat) ||
+    !Number.isFinite(start.lon) ||
+    !Number.isFinite(destination.lat) ||
+    !Number.isFinite(destination.lon)
+  ) {
+    throw new Error('Valid numeric start and destination coordinates are required.');
+  }
   const destName = destination.name || 'Target Destination';
   const coords = { lat: destination.lat, lon: destination.lon };
   const waypoints = (options?.waypoints || []).filter(
-    w => !isNaN(w.lat) && !isNaN(w.lon) && !(w.lat === 0 && w.lon === 0)
+    w => Number.isFinite(w.lat) && Number.isFinite(w.lon) && Math.abs(w.lat) <= 90 && Math.abs(w.lon) <= 180 && !(w.lat === 0 && w.lon === 0)
   );
   const allStops: RouteStopInput[] = [
     { lat: start.lat, lon: start.lon, name: options?.originName },
@@ -104,7 +112,13 @@ export async function generateRoadRoute(
 
     if (resp.ok) {
       const data = await resp.json();
-      if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
+      if (
+        data.code === 'Ok' &&
+        data.routes &&
+        data.routes.length > 0 &&
+        Array.isArray(data.routes[0]?.geometry?.coordinates) &&
+        data.routes[0].geometry.coordinates.length >= 2
+      ) {
         const route = data.routes[0];
         const geoPoints: [number, number][] = route.geometry.coordinates; // [lon, lat]
         const totalDistanceKm = Number((route.distance / 1000).toFixed(2));

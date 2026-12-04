@@ -63,9 +63,12 @@ export function getCrossTrackDistanceMeters(
   pointLon: number,
   routePoints: Array<{ lat: number; lon: number }>
 ): number {
+  if (!Number.isFinite(pointLat) || !Number.isFinite(pointLon)) return 0;
   if (!routePoints || routePoints.length === 0) return 0;
   if (routePoints.length === 1) {
-    return getDistanceMeters(pointLat, pointLon, routePoints[0].lat, routePoints[0].lon);
+    const first = routePoints[0];
+    if (!Number.isFinite(first.lat) || !Number.isFinite(first.lon)) return 0;
+    return getDistanceMeters(pointLat, pointLon, first.lat, first.lon);
   }
 
   const cosLat = Math.cos((pointLat * Math.PI) / 180);
@@ -77,6 +80,14 @@ export function getCrossTrackDistanceMeters(
   for (let i = 0; i < routePoints.length - 1; i++) {
     const p1 = routePoints[i];
     const p2 = routePoints[i + 1];
+    if (
+      !Number.isFinite(p1.lat) ||
+      !Number.isFinite(p1.lon) ||
+      !Number.isFinite(p2.lat) ||
+      !Number.isFinite(p2.lon)
+    ) {
+      continue;
+    }
 
     // Local meter coordinates relative to point
     const x1 = (p1.lon - pointLon) * mPerDegLon;
@@ -105,7 +116,7 @@ export function getCrossTrackDistanceMeters(
     }
   }
 
-  return minDistanceMeters;
+  return Number.isFinite(minDistanceMeters) ? minDistanceMeters : 0;
 }
 
 /**
@@ -434,12 +445,16 @@ export function runConvoyWatchdog(options: ConvoyWatchdogOptions): void {
       }
     }
 
-    // Check GPS Signal Lost (> 90 seconds without ping from previously active buddy)
+    // Check GPS Signal Lost (> 90 seconds stale without a recovery ping, once per dropout episode)
     for (const member of members) {
+      if (!member.isStale && member.isOnline) {
+        state.signalLossDebounce.delete(member.riderId);
+        continue;
+      }
       if (member.isStale && member.lastSeen && now - member.lastSeen > 90 * 1000) {
-        const lastAlert = state.signalLossDebounce.get(member.riderId) || 0;
-        if (now - lastAlert > 6 * 60 * 1000) {
-          state.signalLossDebounce.set(member.riderId, now);
+        const alertedForSeen = state.signalLossDebounce.get(member.riderId);
+        if (alertedForSeen !== member.lastSeen) {
+          state.signalLossDebounce.set(member.riderId, member.lastSeen);
           const name = member.name || 'Rider';
           speakAlert(`Signal alert: GPS connection lost from ${name}.`, { rate: 1.05 });
           onAlertBanner?.({

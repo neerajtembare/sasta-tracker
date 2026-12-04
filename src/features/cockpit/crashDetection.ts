@@ -122,6 +122,7 @@ class MotorcycleCrashDetector {
   }
 
   public updateGpsSpeed(speedKmh: number) {
+    if (typeof speedKmh !== 'number' || !Number.isFinite(speedKmh) || speedKmh < 0) return;
     const now = Date.now();
     this.currentSpeedKmh = speedKmh;
     this.lastGpsUpdateTs = now;
@@ -164,20 +165,21 @@ class MotorcycleCrashDetector {
       if (now < this.impactCooldownUntil) return;
 
       const acc = event.accelerationIncludingGravity || event.acceleration;
-      if (!acc || acc.x === null || acc.y === null || acc.z === null) return;
+      if (!acc || !Number.isFinite(acc.x) || !Number.isFinite(acc.y) || !Number.isFinite(acc.z)) return;
 
       // Magnitude of total acceleration vector in m/s^2
-      const magMs2 = Math.sqrt(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z);
+      const magMs2 = Math.sqrt(acc.x! * acc.x! + acc.y! * acc.y! + acc.z! * acc.z!);
       // Convert to G-force (1G ≈ 9.80665 m/s^2)
       const gForce = magMs2 / 9.80665;
 
       // Indian road threshold: 6.5G (potholes with damped phone mounts peak at 2.5-4G)
       if (gForce >= 6.5) {
-        // Check if rider was actually riding before this (> 18 km/h in past 4s)
+        // Check if rider was actually riding before this (> 18 km/h in past 4s; fall back only if last GPS fix is fresh)
         const speedsInWindow = this.recentSpeeds.filter(s => now - s.time <= 4000);
-        const maxPreSpeed = speedsInWindow.length > 0 
-          ? Math.max(...speedsInWindow.map(s => s.speedKmh)) 
-          : this.currentSpeedKmh;
+        const hasFreshFallback = this.lastGpsUpdateTs > 0 && (now - this.lastGpsUpdateTs) <= 8000;
+        const maxPreSpeed = speedsInWindow.length > 0
+          ? Math.max(...speedsInWindow.map(s => s.speedKmh))
+          : (hasFreshFallback ? this.currentSpeedKmh : 0);
 
         if (maxPreSpeed >= 18) {
           // Record potential impact candidate
@@ -211,6 +213,9 @@ class MotorcycleCrashDetector {
   public stopListening() {
     this.isListening = false;
     this.cancelPotentialImpact();
+    this.recentSpeeds = [];
+    this.currentSpeedKmh = 0;
+    this.lastGpsUpdateTs = 0;
     if (this.motionHandler && typeof window !== 'undefined') {
       try {
         window.removeEventListener('devicemotion', this.motionHandler);

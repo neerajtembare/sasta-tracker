@@ -134,7 +134,7 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
   const autoCalibratorRef = useRef<AutoMountCalibrator>(new AutoMountCalibrator());
   const lastTotalRotRateRef = useRef<number>(0);
   const lastHeadingDeltaRef = useRef<{ deg: number | null; updatedAt: number }>({ deg: null, updatedAt: 0 });
-  const lastOrientationEventRef = useRef<{ beta: number; gamma: number; alpha: number } | null>(null);
+  const lastOrientationEventRef = useRef<{ beta: number; gamma: number; alpha: number | null } | null>(null);
   const lastGravityLeanRef = useRef<number>(0);
   const gpsCentrifugalAnchorRef = useRef<{ deg: number; updatedAt: number } | null>(null);
   const lastRotationRateEventTsRef = useRef<number>(0);
@@ -492,8 +492,9 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     const handleOrientation = (e: DeviceOrientationEvent) => {
       const beta = e.beta ?? 0;
       const gamma = e.gamma ?? 0;
-      const alpha = e.alpha ?? 0;
-      lastOrientationEventRef.current = { beta, gamma, alpha };
+      const rawAlpha = typeof e.alpha === 'number' && Number.isFinite(e.alpha) ? e.alpha : null;
+      const alpha = rawAlpha ?? 0;
+      lastOrientationEventRef.current = { beta, gamma, alpha: rawAlpha };
 
       // Real-time stationary compass orientation (updates blue beam / chevron instantly at red lights)
       if (currentSpeedRef.current < 2.5) {
@@ -502,9 +503,9 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
         const webkitHeading = (e as any).webkitCompassHeading;
         if (typeof webkitHeading === 'number' && !isNaN(webkitHeading)) {
           compassHeading = (webkitHeading + screenAngle + 360) % 360;
-        } else if (alpha !== null && alpha !== undefined && !isNaN(alpha)) {
+        } else if (rawAlpha !== null) {
           // Standard W3C azimuth correction: subtract screenAngle when rotating into landscape
-          compassHeading = (360 - alpha - screenAngle + 360) % 360;
+          compassHeading = (360 - rawAlpha - screenAngle + 360) % 360;
         }
         if (compassHeading !== null) {
           commitHeadingUi(compassHeading);
@@ -762,7 +763,7 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     // Tier 3: Stationary compass orientation (alpha) from device magnetometer
     if (effectiveHeading === null && kmh < 2.0 && lastOrientationEventRef.current) {
       const alpha = lastOrientationEventRef.current.alpha;
-      if (alpha !== null && alpha !== undefined && !isNaN(alpha)) {
+      if (alpha !== null && Number.isFinite(alpha)) {
         const screenAngle = getScreenAngle();
         effectiveHeading = (360 - alpha - screenAngle + 360) % 360;
       }
@@ -794,7 +795,7 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
         lastGpsPointTimeRef.current = fixTimestamp;
       }
     }
-    if (altitude !== null) setCurrentAltitude(altitude);
+    if (typeof altitude === 'number' && Number.isFinite(altitude)) setCurrentAltitude(altitude);
     setGpsAccuracy(accuracy);
 
     // 4. Speed-dependent media/PTT volume ramp (1 step max per fix, hysteresis & in-flight guarded)
@@ -853,10 +854,10 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
         lat: latitude,
         lon: longitude,
         accuracy: accuracy || 0,
-        speed: speed !== null && speed >= 0 ? speed : null,
+        speed: speed !== null && speed >= 0 && Number.isFinite(speed) ? speed : null,
         speedKmh: kmh,
-        heading: heading !== null && !isNaN(heading) ? heading : null,
-        altitude: altitude || null,
+        heading: heading !== null && heading !== undefined && Number.isFinite(heading) ? heading : null,
+        altitude: typeof altitude === 'number' && Number.isFinite(altitude) ? altitude : null,
         timestamp: fixTimestamp,
         leanAngle: leanAngleRef.current,
       };
@@ -1012,6 +1013,9 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     }
     pauseSilentAudio();
     stopNativeRadarKeepAlive().catch(() => {});
+    lastFixCoordsRef.current = null;
+    lastFixTimestampRef.current = null;
+    lastGpsHeadingRef.current = null;
     setCurrentCoords(null);
     setCurrentSpeedKmh(0);
     setCurrentHeading(null);
@@ -1079,6 +1083,13 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     lastGyroUiRef.current.maxRightLean = 0;
     setMaxLeftLean(0);
     setMaxRightLean(0);
+    setMarkedWaypoints([]);
+    markedWaypointsRef.current = [];
+    setHasRecoverableRide(false);
+    setRecoverableData(null);
+    clearRecoverySnapshot().catch(() => {});
+    isRecordingRef.current = true;
+    isPausedRef.current = false;
     setIsRecording(true);
     setIsPaused(false);
     playSilentAudio();
@@ -1091,6 +1102,7 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
   }, [startGpsWatch, playSilentAudio, isTrackingActive, startGpsTracking]);
 
   const pauseRecording = useCallback(() => {
+    isPausedRef.current = true;
     setIsPaused(true);
     resetAddedSpeedVolume();
     pauseStartRef.current = Date.now();
@@ -1102,9 +1114,10 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
       }
     } catch {}
     playChime('pause');
-  }, [pauseSilentAudio, flushRecoveryDelta]);
+  }, [pauseSilentAudio, flushRecoveryDelta, resetAddedSpeedVolume]);
 
   const resumeRecording = useCallback(() => {
+    isPausedRef.current = false;
     setIsPaused(false);
     lastTimerTickRef.current = Date.now();
     if (pauseStartRef.current) {
@@ -1120,6 +1133,8 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     recoveryEpochRef.current += 1;
     resetAddedSpeedVolume();
     pauseSilentAudio();
+    isRecordingRef.current = false;
+    isPausedRef.current = false;
     setIsRecording(false);
     setIsPaused(false);
     pauseStartRef.current = null;
@@ -1218,8 +1233,15 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     stoppedSecondsRef.current = st;
     totalDistanceMetersRef.current = dist;
     startTimeRef.current = Date.now() - el * 1000;
+    lastTimerTickRef.current = Date.now();
     pausedDurationRef.current = 0;
     pauseStartRef.current = null;
+    const distKm = dist / 1000;
+    const uSys = unitSystemRef.current;
+    lastSpokenKmRef.current =
+      uSys === 'imperial'
+        ? Math.floor((distKm * 0.621371) / 5) * 5
+        : Math.floor(distKm / 5) * 5;
 
     setMarkedWaypoints(recoverableData.waypoints || []);
     markedWaypointsRef.current = recoverableData.waypoints || [];
@@ -1241,11 +1263,11 @@ export function useGPS(unitSystem: UnitSystem = 'metric', enabled: boolean = tru
     playSilentAudio();
     playChime('resume');
     if (!isTrackingActive) {
-      setIsTrackingActive(true);
+      startGpsTracking();
     }
     startNativeRadarKeepAlive(mountModeRef.current === 'pocket', false).catch(() => {});
     startGpsWatch();
-  }, [recoverableData, startGpsWatch, playSilentAudio, isTrackingActive, flushRecoveryDelta]);
+  }, [recoverableData, startGpsWatch, playSilentAudio, isTrackingActive, startGpsTracking, flushRecoveryDelta]);
 
   const handleDiscardSession = useCallback(() => {
     recoveryEpochRef.current += 1;

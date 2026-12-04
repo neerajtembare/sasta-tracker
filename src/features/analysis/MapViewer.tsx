@@ -5,7 +5,7 @@ import { haversineDistance } from '../routes/gpxParser';
 import { GroupMemberInfo } from '../crew/useGroupRide';
 import { formatSafeTime, getSafeElapsedSeconds, escapeHtml, sanitizeHexColor, sanitizeCssIdentifier } from '../../shared/units';
 import { getRiderProfile } from '../garage/riderProfile';
-import { applyBaseMapTileLayer } from '../../platform/mapTiles';
+import { applyBaseMapTileLayer, createSafeCanvasRenderer } from '../../platform/mapTiles';
 import {
   PIN_BADGE_SVG,
   TURNAROUND_SVG,
@@ -45,12 +45,14 @@ export const MapViewer: React.FC<MapViewerProps> = ({
   const isLight = theme === 'light';
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
+  const trackLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const scrubberMarkerRef = useRef<L.Marker | null>(null);
   const focusedMarkerRef = useRef<L.Marker | null>(null);
   const traveledPolylineRef = useRef<L.Polyline | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const overlayTileLayerRef = useRef<L.TileLayer | null>(null);
   const currentMapStyleRef = useRef<string>('');
+  const lastFittedViewKeyRef = useRef<string>('');
   const scrubIndexRef = useRef<number | null>(scrubIndex);
   scrubIndexRef.current = scrubIndex;
 
@@ -375,15 +377,27 @@ export const MapViewer: React.FC<MapViewerProps> = ({
       if ((mapContainerRef.current as any)._leaflet_id) {
         delete (mapContainerRef.current as any)._leaflet_id;
       }
+      const firstPt = analysis.points[0];
+      const initialCenter: L.LatLngTuple =
+        firstPt && Number.isFinite(firstPt.lat) && Number.isFinite(firstPt.lon)
+          ? [firstPt.lat, firstPt.lon]
+          : [18.5204, 73.8567];
+      // Initialize with center + zoom + safe shared canvas renderer so map._loaded is true before layers attach
       const map = L.map(mapContainerRef.current, {
+        center: initialCenter,
+        zoom: 12,
         zoomControl: false,
         attributionControl: false,
         preferCanvas: true,
+        renderer: createSafeCanvasRenderer({ padding: 0.5 }),
       });
       mapInstanceRef.current = map;
+      trackLayerGroupRef.current = L.layerGroup().addTo(map);
     }
 
     const map = mapInstanceRef.current;
+    const trackGroup = trackLayerGroupRef.current || L.layerGroup().addTo(map);
+    trackLayerGroupRef.current = trackGroup;
 
     // Update Tile Layers ONLY when mapStyle changes to avoid tile flickering & net::ERR_ABORTED errors
     if (currentMapStyleRef.current !== mapStyle || !tileLayerRef.current) {
@@ -396,24 +410,15 @@ export const MapViewer: React.FC<MapViewerProps> = ({
       currentMapStyleRef.current = mapStyle;
     }
 
-    // Clear old vector layers (preserve the base tile layers so they don't reload or cancel network requests)
-    map.eachLayer(layer => {
-      if (layer !== tileLayerRef.current && layer !== overlayTileLayerRef.current) {
-        map.removeLayer(layer);
-      }
-    });
-    traveledPolylineRef.current = null;
-    scrubberMarkerRef.current = null;
-    if (focusedMarkerRef.current) {
-      focusedMarkerRef.current = null;
-    }
+    // Clear only previous route/stop/milestone vector layers (preserve base tiles, scrubber, focus beacon, and crew markers)
+    trackGroup.clearLayers();
 
     const allCoords: L.LatLngTuple[] = [];
     const maxKmh = analysis.maxSpeedKmh;
     const pts = analysis.points;
 
-    // Hardware-accelerated HTML5 Canvas Renderer for high-performance rendering (100x fewer DOM nodes)
-    const canvasRenderer = L.canvas({ padding: 0.5 });
+    // Reuse the map's single shared HTML5 Canvas renderer initialized with L.map
+    const canvasRenderer = map.options.renderer;
 
     // 1. Draw Route Lines Based on Selected Route Mode
     if (routeMode === 'split' && turnaroundIndex > 0) {
@@ -431,7 +436,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
         opacity: 0.6,
         lineCap: 'round',
         renderer: canvasRenderer,
-      }).addTo(map);
+      }).addTo(trackGroup);
 
       // Outbound solid Cyan line
       const outboundLine = L.polyline(outboundCoords, {
@@ -440,7 +445,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
         opacity: 0.95,
         lineCap: 'round',
         renderer: canvasRenderer,
-      }).addTo(map);
+      }).addTo(trackGroup);
       outboundLine.bindTooltip('<b>Outbound Leg (Leg 1)</b>', { sticky: true });
 
       // Return Segment (Turnaround -> Finish) in vibrant Coral Rose with slight visual offset
@@ -457,7 +462,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
         opacity: 0.6,
         lineCap: 'round',
         renderer: canvasRenderer,
-      }).addTo(map);
+      }).addTo(trackGroup);
 
       // Return dashed Coral line
       const returnLine = L.polyline(returnCoords, {
@@ -467,7 +472,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
         dashArray: '8, 6',
         lineCap: 'round',
         renderer: canvasRenderer,
-      }).addTo(map);
+      }).addTo(trackGroup);
       returnLine.bindTooltip('<b>Return Leg (Leg 2 - Offset View)</b>', { sticky: true });
 
       // Turnaround Marker Pin
@@ -479,7 +484,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
         iconAnchor: [55, 11],
       });
       L.marker([turnPt.lat, turnPt.lon], { icon: turnIcon })
-        .addTo(map)
+        .addTo(trackGroup)
         .bindPopup(`<b>Turnaround Point</b><br/>Farthest point: ${turnPt.distanceFromStartKm.toFixed(1)} km mark`);
 
     } else if (routeMode === 'outbound' && turnaroundIndex > 0) {
@@ -496,7 +501,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
         opacity: 0.95,
         lineCap: 'round',
         renderer: canvasRenderer,
-      }).addTo(map);
+      }).addTo(trackGroup);
 
     } else if (routeMode === 'return' && turnaroundIndex > 0) {
       // Return only
@@ -512,7 +517,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
         opacity: 0.95,
         lineCap: 'round',
         renderer: canvasRenderer,
-      }).addTo(map);
+      }).addTo(trackGroup);
 
     } else {
       // Full Speed Heatmap Mode — Aggregated speed bucket chunking (100x fewer DOM polylines)
@@ -528,7 +533,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
           lineCap: 'round',
           lineJoin: 'round',
           renderer: canvasRenderer,
-        }).addTo(map);
+        }).addTo(trackGroup);
 
         // Group consecutive points sharing the same color into continuous polyline chunks.
         // Adjacent chunks share boundary vertices so the rendered speed line has zero gaps.
@@ -605,7 +610,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
             lineCap: 'round',
             lineJoin: 'round',
             renderer: canvasRenderer,
-          }).addTo(map);
+          }).addTo(trackGroup);
 
           poly.bindTooltip(
             `<div style="font-family:monospace; font-size:11px; padding:3px 6px; background:${isLight ? '#ffffff' : '#0d131a'}; color:${isLight ? '#0f172a' : '#ffffff'}; border:1px solid ${chunk.color}; border-radius:4px; box-shadow:0 2px 8px rgba(0,0,0,0.4);">
@@ -629,7 +634,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
           fillColor: dotColor,
           fillOpacity: 0.9,
           renderer: canvasRenderer,
-        }).addTo(map);
+        }).addTo(trackGroup);
 
         dot.on('click', () => {
           onScrubChange(idx);
@@ -637,16 +642,18 @@ export const MapViewer: React.FC<MapViewerProps> = ({
       });
     }
 
-    // 4. Dynamic Traveled Polyline Overlay (updates on scrub)
-    const traveledPolyline = L.polyline([], {
-      color: '#38bdf8',
-      weight: 5,
-      opacity: 0.95,
-      lineCap: 'round',
-      lineJoin: 'round',
-      renderer: canvasRenderer,
-    }).addTo(map);
-    traveledPolylineRef.current = traveledPolyline;
+    // 4. Dynamic Traveled Polyline Overlay (preserved across stop/milestone/style updates)
+    if (!traveledPolylineRef.current) {
+      traveledPolylineRef.current = L.polyline([], {
+        color: '#38bdf8',
+        weight: 5,
+        opacity: 0.95,
+        lineCap: 'round',
+        lineJoin: 'round',
+        renderer: canvasRenderer,
+      }).addTo(map);
+    }
+    traveledPolylineRef.current.bringToFront();
 
     // 5. Start & Finish Markers
     if (pts.length > 0) {
@@ -672,7 +679,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
       });
       const startTimeText = formatSafeTime(startPt.time);
       L.marker([startPt.lat, startPt.lon], { icon: startIcon })
-        .addTo(map)
+        .addTo(trackGroup)
         .bindPopup(
           `<b>${escapeHtml(startLabel)}</b>${startTimeText && startTimeText !== '—' ? `<br/>${escapeHtml(startTimeText)}` : ''}`
         );
@@ -686,23 +693,27 @@ export const MapViewer: React.FC<MapViewerProps> = ({
       });
       const endTimeText = formatSafeTime(endPt.time);
       L.marker([endPt.lat, endPt.lon], { icon: finishIcon })
-        .addTo(map)
+        .addTo(trackGroup)
         .bindPopup(
           `<b>${escapeHtml(finishLabel)}</b>${endTimeText && endTimeText !== '—' ? `<br/>${escapeHtml(endTimeText)}` : ''}`
         );
 
-      // Fit map bounds safely
-      if (allCoords.length > 1) {
-        try {
-          const bounds = L.latLngBounds(allCoords);
-          if (bounds.isValid()) {
-            map.fitBounds(bounds, { padding: [36, 36], maxZoom: 16 });
+      // Fit map bounds only when track geometry or route leg mode changes (not on layer/stop toggles)
+      const viewKey = `${pts.length}:${pts[0].lat.toFixed(5)},${pts[0].lon.toFixed(5)}:${pts[pts.length - 1].lat.toFixed(5)},${pts[pts.length - 1].lon.toFixed(5)}:${routeMode}`;
+      if (lastFittedViewKeyRef.current !== viewKey) {
+        lastFittedViewKeyRef.current = viewKey;
+        if (allCoords.length > 1) {
+          try {
+            const bounds = L.latLngBounds(allCoords);
+            if (bounds.isValid()) {
+              map.fitBounds(bounds, { padding: [36, 36], maxZoom: 16 });
+            }
+          } catch {
+            // ignore bounds errors
           }
-        } catch {
-          // ignore bounds errors
+        } else if (allCoords.length === 1) {
+          map.setView(allCoords[0], 14);
         }
-      } else if (allCoords.length === 1) {
-        map.setView(allCoords[0], 14);
       }
     }
 
@@ -718,7 +729,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
           iconAnchor: [14, 14],
         });
 
-        const marker = L.marker([pit.lat, pit.lon], { icon: pitIcon }).addTo(map);
+        const marker = L.marker([pit.lat, pit.lon], { icon: pitIcon }).addTo(trackGroup);
 
         // Hover tooltip for quick preview
         const stopTooltipEl = document.createElement('div');
@@ -751,7 +762,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
             iconAnchor: [26, 10],
           });
           L.marker([pts[i].lat, pts[i].lon], { icon: msIcon })
-            .addTo(map)
+            .addTo(trackGroup)
             .bindTooltip(`Milestone: ${msLabel} reached`, { direction: 'top', offset: [0, -10] });
           nextMilestone += stepDist;
         }
@@ -777,15 +788,23 @@ export const MapViewer: React.FC<MapViewerProps> = ({
         try {
           mapInstanceRef.current.stop();
         } catch { }
-        mapInstanceRef.current.remove();
+        try {
+          mapInstanceRef.current.remove();
+        } catch { }
         mapInstanceRef.current = null;
       }
       if (mapContainerRef.current && (mapContainerRef.current as any)._leaflet_id) {
         delete (mapContainerRef.current as any)._leaflet_id;
       }
+      trackLayerGroupRef.current = null;
+      traveledPolylineRef.current = null;
+      scrubberMarkerRef.current = null;
+      focusedMarkerRef.current = null;
+      friendMarkersRef.current.clear();
       tileLayerRef.current = null;
       overlayTileLayerRef.current = null;
       currentMapStyleRef.current = '';
+      lastFittedViewKeyRef.current = '';
     };
   }, []);
 
@@ -846,7 +865,14 @@ export const MapViewer: React.FC<MapViewerProps> = ({
 
   // Center and highlight stop / coordinate when selected by user from list
   useEffect(() => {
-    if (!focusedCoordinate || !mapInstanceRef.current) return;
+    if (!mapInstanceRef.current) return;
+    if (!focusedCoordinate) {
+      if (focusedMarkerRef.current) {
+        focusedMarkerRef.current.remove();
+        focusedMarkerRef.current = null;
+      }
+      return;
+    }
     const map = mapInstanceRef.current;
     setShowPitStops(true);
     map.flyTo([focusedCoordinate.lat, focusedCoordinate.lon], 15, { duration: 1.0 });

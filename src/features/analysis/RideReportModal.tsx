@@ -116,7 +116,8 @@ export const RideReportModal: React.FC<RideReportModalProps> = ({
       ...rows.map(r => r.join(',')),
     ].join('\n');
 
-    downloadFile(csvContent, `${analysis.name.replace(/\s+/g, '_')}_telemetry.csv`, 'text/csv;charset=utf-8');
+    const safeFilePrefix = (analysis.name || 'ride').replace(/[^a-z0-9_-]+/gi, '_').replace(/^_+|_+$/g, '') || 'ride';
+    downloadFile(csvContent, `${safeFilePrefix}_telemetry.csv`, 'text/csv;charset=utf-8');
   };
 
   const modalBg = isLight ? 'bg-white border-slate-200 text-slate-900 shadow-slate-200/50' : 'bg-[#0d131a] border-[#1e2a38] text-white shadow-black/80';

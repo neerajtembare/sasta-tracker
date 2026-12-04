@@ -199,39 +199,63 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
   const [downloadProgress, setDownloadProgress] = useState<CacheProgress | null>(null);
   const [cacheNotice, setCacheNotice] = useState<string | null>(null);
   const [confirmClearCache, setConfirmClearCache] = useState<boolean>(false);
+  const cacheNoticeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const confirmClearTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wasOpenRef = React.useRef<boolean>(false);
+
+  const showCacheNotice = (msg: string, durationMs: number = 4000) => {
+    if (cacheNoticeTimerRef.current) clearTimeout(cacheNoticeTimerRef.current);
+    setCacheNotice(msg);
+    cacheNoticeTimerRef.current = setTimeout(() => {
+      cacheNoticeTimerRef.current = null;
+      setCacheNotice(null);
+    }, durationMs);
+  };
 
   useEffect(() => {
-    if (isOpen) {
-      setSubMenu('root');
-      setConfirmClearCache(false);
-      const profile = getRiderProfile();
-      setNameInput(riderName || profile.callsign);
-      setBikeInput(bikeModel || profile.bikeModel);
-      setSelectedColor(myColor || profile.color);
-      setInitialOdo(profile.initialOdoKm > 0 ? String(profile.initialOdoKm) : '');
-      setMileageInput(String(profile.fuelMileageKmpl || 32));
-      setFuelPriceInput(String(profile.fuelPricePerLiter || 104));
-      setCurrencyInput(profile.currencySymbol || '₹');
-      setStartupScreen(profile.defaultStartupScreen);
-      initialStartupRef.current = profile.defaultStartupScreen;
-      setDefaultMount(profile.defaultMountMode);
-      setMountOrientation(gpsMountOrientation || profile.mountOrientation || 'auto');
-      setDefaultMapLayer(profile.defaultMapLayer || 'dark');
-      setDefaultMapOrientation(profile.defaultMapOrientation || 'course');
-      setRoomInput(roomCode || 'Global Crew');
-      setSunlightHud(readMigratedStorageKey('throttlelog_sunlight_mode', 'sasta_sunlight_mode') === 'true');
-      setShowGyroHud(readMigratedStorageKey('throttlelog_show_gyro', 'sasta_show_gyro') === 'true');
-      setCleanHudDefault(readMigratedStorageKey('throttlelog_clean_hud', 'sasta_clean_hud') === 'true');
-      setVoiceCalloutsEnabled(getVoiceCalloutsEnabled());
-      setStopIntentEnabled(getStopIntentEnabled());
-      setSpeedVolumeState(getSpeedVolumeMode());
-      setShowOverLockScreenState(getShowOverLockScreenPref());
-      setNightDimmerState(getNightDimmerPref());
-      setHardwareAutoTriggerState(getHardwareAutoTriggerPref());
-      setCrashEnabled(crashDetector.isEnabled());
-      checkBatteryOptimizationStatus().then(setIsBatteryIgnored);
-      getOfflineTileCount().then(setCachedTileCount);
+    return () => {
+      if (cacheNoticeTimerRef.current) clearTimeout(cacheNoticeTimerRef.current);
+      if (confirmClearTimerRef.current) clearTimeout(confirmClearTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
     }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
+    setSubMenu('root');
+    setConfirmClearCache(false);
+    const profile = getRiderProfile();
+    setNameInput(riderName || profile.callsign);
+    setBikeInput(bikeModel || profile.bikeModel);
+    setSelectedColor(myColor || profile.color);
+    setInitialOdo(profile.initialOdoKm > 0 ? String(profile.initialOdoKm) : '');
+    setMileageInput(String(profile.fuelMileageKmpl || 32));
+    setFuelPriceInput(String(profile.fuelPricePerLiter || 104));
+    setCurrencyInput(profile.currencySymbol || '₹');
+    setStartupScreen(profile.defaultStartupScreen);
+    initialStartupRef.current = profile.defaultStartupScreen;
+    setDefaultMount(profile.defaultMountMode);
+    setMountOrientation(gpsMountOrientation || profile.mountOrientation || 'auto');
+    setDefaultMapLayer(profile.defaultMapLayer || 'dark');
+    setDefaultMapOrientation(profile.defaultMapOrientation || 'course');
+    setRoomInput(roomCode || 'Global Crew');
+    setSunlightHud(readMigratedStorageKey('throttlelog_sunlight_mode', 'sasta_sunlight_mode') === 'true');
+    setShowGyroHud(readMigratedStorageKey('throttlelog_show_gyro', 'sasta_show_gyro') === 'true');
+    setCleanHudDefault(readMigratedStorageKey('throttlelog_clean_hud', 'sasta_clean_hud') === 'true');
+    setVoiceCalloutsEnabled(getVoiceCalloutsEnabled());
+    setStopIntentEnabled(getStopIntentEnabled());
+    setSpeedVolumeState(getSpeedVolumeMode());
+    setShowOverLockScreenState(getShowOverLockScreenPref());
+    setNightDimmerState(getNightDimmerPref());
+    setHardwareAutoTriggerState(getHardwareAutoTriggerPref());
+    setCrashEnabled(crashDetector.isEnabled());
+    checkBatteryOptimizationStatus().then(setIsBatteryIgnored);
+    getOfflineTileCount().then(setCachedTileCount);
   }, [isOpen, riderName, bikeModel, myColor, roomCode, gpsMountOrientation]);
 
   if (!isOpen) return null;
@@ -252,7 +276,8 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
     triggerHaptic(30);
     const cleanName = nameInput.trim() || 'Rider';
     const cleanBike = bikeInput.trim() || 'Motorcycle';
-    const odoNum = parseFloat(initialOdo) || 0;
+    const parsedOdo = parseFloat(initialOdo);
+    const odoNum = Number.isFinite(parsedOdo) && parsedOdo >= 0 ? parsedOdo : 0;
     const mileageNum = parseFloat(mileageInput);
     const fuelPriceNum = parseFloat(fuelPriceInput);
 
@@ -261,8 +286,8 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
       bikeModel: cleanBike,
       color: selectedColor,
       initialOdoKm: odoNum,
-      fuelMileageKmpl: mileageNum > 0 ? mileageNum : 32,
-      fuelPricePerLiter: fuelPriceNum > 0 ? fuelPriceNum : 104,
+      fuelMileageKmpl: Number.isFinite(mileageNum) && mileageNum > 0 ? mileageNum : 32,
+      fuelPricePerLiter: Number.isFinite(fuelPriceNum) && fuelPriceNum > 0 ? fuelPriceNum : 104,
       currencySymbol: currencyInput.trim() || '₹',
     });
 
@@ -363,8 +388,7 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
     const targetLat = myLocation?.lat ?? routeOrigin?.lat;
     const targetLon = myLocation?.lon ?? routeOrigin?.lon;
     if (targetLat === undefined || targetLon === undefined || !Number.isFinite(targetLat) || !Number.isFinite(targetLon)) {
-      setCacheNotice('Enable GPS location or load a route first so we know which region to cache.');
-      setTimeout(() => setCacheNotice(null), 4000);
+      showCacheNotice('Enable GPS location or load a route first so we know which region to cache.', 4000);
       return;
     }
     setIsDownloadingMap(true);
@@ -373,17 +397,17 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
       const result = await preCacheRegionalArea(targetLat, targetLon, 25, (p) => setDownloadProgress(p));
       const count = await getOfflineTileCount();
       setCachedTileCount(count);
-      setCacheNotice(
+      showCacheNotice(
         myLocation
           ? `Cached ${result.cached} tiles (25 km radius around current GPS)!`
-          : `Cached ${result.cached} tiles (25 km radius around active route start)!`
+          : `Cached ${result.cached} tiles (25 km radius around active route start)!`,
+        5000
       );
       triggerHaptic([50, 40, 50]);
     } catch {
-      setCacheNotice('Download error. Check connection and retry.');
+      showCacheNotice('Download error. Check connection and retry.', 5000);
     } finally {
       setIsDownloadingMap(false);
-      setTimeout(() => setCacheNotice(null), 5000);
     }
   };
 
@@ -411,13 +435,12 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
       const result = await preCacheRouteTiles(bounds, 11, 14, (p) => setDownloadProgress(p));
       const count = await getOfflineTileCount();
       setCachedTileCount(count);
-      setCacheNotice(`Cached ${result.cached} route tiles offline for "${activeRoute.name}"!`);
+      showCacheNotice(`Cached ${result.cached} route tiles offline for "${activeRoute.name}"!`, 5000);
       triggerHaptic([40, 30]);
     } catch {
-      setCacheNotice('Route tile download failed. Check network and retry.');
+      showCacheNotice('Route tile download failed. Check network and retry.', 5000);
     } finally {
       setIsDownloadingMap(false);
-      setTimeout(() => setCacheNotice(null), 5000);
     }
   };
 
@@ -425,16 +448,23 @@ export const RiderProfileModal: React.FC<RiderProfileModalProps> = ({
     if (!confirmClearCache) {
       triggerHaptic(20);
       setConfirmClearCache(true);
-      setTimeout(() => setConfirmClearCache(false), 4000);
+      if (confirmClearTimerRef.current) clearTimeout(confirmClearTimerRef.current);
+      confirmClearTimerRef.current = setTimeout(() => {
+        confirmClearTimerRef.current = null;
+        setConfirmClearCache(false);
+      }, 4000);
       return;
     }
     triggerHaptic(25);
+    if (confirmClearTimerRef.current) {
+      clearTimeout(confirmClearTimerRef.current);
+      confirmClearTimerRef.current = null;
+    }
     setConfirmClearCache(false);
     await clearOfflineTileCache();
     setCachedTileCount(0);
     setDownloadProgress(null);
-    setCacheNotice('Offline map cache cleared.');
-    setTimeout(() => setCacheNotice(null), 3000);
+    showCacheNotice('Offline map cache cleared.', 3000);
   };
 
   const cardClass = isLight

@@ -47,9 +47,12 @@ export function getScreenGravityVector(
   gamma: number,
   screenAngle: number = 0
 ): { x: number; y: number; z: number } {
+  const safeBeta = Number.isFinite(beta) ? beta : 0;
+  const safeGamma = Number.isFinite(gamma) ? gamma : 0;
+  const safeAngle = Number.isFinite(screenAngle) ? screenAngle : 0;
   const deg2rad = Math.PI / 180;
-  const b = beta * deg2rad;
-  const g = gamma * deg2rad;
+  const b = safeBeta * deg2rad;
+  const g = safeGamma * deg2rad;
 
   // In phone body frame:
   // x points right, y points top, z points out of the glass
@@ -58,7 +61,7 @@ export function getScreenGravityVector(
   const bz = Math.cos(g) * Math.cos(b);
 
   // Rotate by +screenAngle (0, 90, 180, 270) so screen X = right across handlebars, screen Y = up across glass
-  const sa = screenAngle * deg2rad;
+  const sa = safeAngle * deg2rad;
   const cosS = Math.cos(sa);
   const sinS = Math.sin(sa);
 
@@ -128,8 +131,17 @@ export function loadSavedCalibration(): GyroCalibration | null {
       localStorage.getItem(STORAGE_KEY_CALIBRATION) ??
       localStorage.getItem(LEGACY_STORAGE_KEY_CALIBRATION);
     if (raw) {
-      try { localStorage.setItem(STORAGE_KEY_CALIBRATION, raw); } catch {}
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        Number.isFinite(parsed.gx0) &&
+        Number.isFinite(parsed.gy0) &&
+        Number.isFinite(parsed.gz0)
+      ) {
+        try { localStorage.setItem(STORAGE_KEY_CALIBRATION, raw); } catch {}
+        return parsed as GyroCalibration;
+      }
     }
   } catch {}
   return null;
@@ -236,7 +248,8 @@ export class AutoMountCalibrator {
     const isStationaryStable = sample.speedKmh < 3.5 && sample.totalRotRateDegSec < 8;
     const isStraightCruise =
       sample.speedKmh >= 8 &&
-      Math.abs(sample.headingDeltaDeg ?? 0) < 3.5 &&
+      sample.headingDeltaDeg !== null &&
+      Math.abs(sample.headingDeltaDeg) < 3.5 &&
       sample.totalRotRateDegSec < 12;
 
     if (!isStationaryStable && !isStraightCruise) {
@@ -344,7 +357,10 @@ export function projectRollRateDegPerSec(
   screenAngle: number,
   calibration: GyroCalibration | null
 ): number {
-  const rad = (screenAngle * Math.PI) / 180;
+  if (!Number.isFinite(rotAlphaDegSec) || !Number.isFinite(rotBetaDegSec) || !Number.isFinite(rotGammaDegSec)) {
+    return 0;
+  }
+  const rad = ((Number.isFinite(screenAngle) ? screenAngle : 0) * Math.PI) / 180;
   const cosS = Math.cos(rad);
   const sinS = Math.sin(rad);
   // DeviceMotionEvent rotationRate: beta ~= rate around X (pitch), gamma ~= rate around Y (roll in portrait), alpha ~= rate around Z

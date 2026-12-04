@@ -255,7 +255,7 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
           crewNotification={crewNotification}
           onDismissCrewNotification={onDismissCrewNotification}
           focusedRiderId={focusedRiderId}
-          onSelectRider={(id) => setFocusedRiderId(id)}
+          onSelectRider={(id) => setFocusedRiderId(id || null)}
           activeRoute={activeRoute}
           isOnRadar={isOnRadar}
           externalMapLayer={mapLayer}
@@ -274,6 +274,7 @@ export const CrewDashboard: React.FC<CrewDashboardProps> = ({
         isOnRadar={isOnRadar}
         onToggleRadar={onToggleRadar}
         isTrackingActive={isTrackingActive}
+        onToggleTracking={onToggleTracking}
         onlineCount={onlineCount}
         theme={theme}
         isVisible={isTopBarVisible || !!gpsError || !isTrackingActive || !!sosAlert || !!crewNotification || !!activeCallout}

@@ -41,11 +41,12 @@ export const DownloadAppModal: React.FC<DownloadAppModalProps> = ({
   if (!isOpen) return null;
 
   const handleCopyLink = () => {
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return;
     navigator.clipboard.writeText(DIRECT_APK_DOWNLOAD_URL).then(() => {
       setCopiedLink(true);
       triggerHaptic(25);
       setTimeout(() => setCopiedLink(false), 2000);
-    });
+    }).catch(() => {});
   };
 
   const handleShareWhatsApp = () => {

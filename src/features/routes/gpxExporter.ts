@@ -12,7 +12,7 @@ export function exportAnalysisToGPX(analysis: RideAnalysis): string {
   if (analysis.pitStops && analysis.pitStops.length > 0) {
     analysis.pitStops.forEach(wpt => {
       gpx += `  <wpt lat="${wpt.lat.toFixed(7)}" lon="${wpt.lon.toFixed(7)}">\n`;
-      if (wpt.ele !== null && wpt.ele !== undefined) {
+      if (wpt.ele !== null && wpt.ele !== undefined && Number.isFinite(wpt.ele)) {
         gpx += `    <ele>${wpt.ele.toFixed(1)}</ele>\n`;
       }
       gpx += `    <name>${escapeXml(wpt.name)}</name>\n`;
@@ -32,28 +32,29 @@ export function exportAnalysisToGPX(analysis: RideAnalysis): string {
   analysis.segments.forEach(seg => {
     gpx += `    <trkseg>\n`;
     seg.points.forEach(pt => {
+      const hasEle = pt.ele !== null && pt.ele !== undefined && Number.isFinite(pt.ele);
+      const hasSpeed = pt.speed !== null && pt.speed !== undefined && Number.isFinite(pt.speed);
+      const hasBearing = pt.bearing !== null && pt.bearing !== undefined && Number.isFinite(pt.bearing);
+      const hasLean = Number.isFinite(pt.estimatedLeanAngle) && pt.estimatedLeanAngle !== 0;
+
       gpx += `      <trkpt lat="${pt.lat.toFixed(7)}" lon="${pt.lon.toFixed(7)}">\n`;
-      if (pt.ele !== null) {
-        gpx += `        <ele>${pt.ele.toFixed(2)}</ele>\n`;
+      if (hasEle) {
+        gpx += `        <ele>${pt.ele!.toFixed(2)}</ele>\n`;
       }
       if (pt.time) {
-        gpx += `        <time>${pt.time}</time>\n`;
+        gpx += `        <time>${escapeXml(pt.time)}</time>\n`;
       }
-      if (
-        pt.speed !== null ||
-        pt.bearing !== null ||
-        (pt.estimatedLeanAngle !== undefined && pt.estimatedLeanAngle !== 0)
-      ) {
+      if (hasSpeed || hasBearing || hasLean) {
         gpx += `        <extensions>\n`;
         gpx += `          <gpxtpx:TrackPointExtension>\n`;
-        if (pt.speed !== null) {
+        if (hasSpeed) {
           gpx += `            <gpxtpx:speed>${pt.speed.toFixed(2)}</gpxtpx:speed>\n`;
         }
-        if (pt.bearing !== null) {
-          gpx += `            <gpxtpx:bearing>${pt.bearing.toFixed(1)}</gpxtpx:bearing>\n`;
+        if (hasBearing) {
+          gpx += `            <gpxtpx:bearing>${pt.bearing!.toFixed(1)}</gpxtpx:bearing>\n`;
         }
-        if (pt.estimatedLeanAngle !== undefined && pt.estimatedLeanAngle !== 0) {
-          gpx += `            <gpxtpx:lean>${pt.estimatedLeanAngle.toFixed(1)}</gpxtpx:lean>\n`;
+        if (hasLean) {
+          gpx += `            <gpxtpx:lean>${pt.estimatedLeanAngle!.toFixed(1)}</gpxtpx:lean>\n`;
         }
         gpx += `          </gpxtpx:TrackPointExtension>\n`;
         gpx += `        </extensions>\n`;
@@ -84,7 +85,7 @@ export function exportPointsToGPX(
   if (pitStops && pitStops.length > 0) {
     pitStops.forEach(wpt => {
       gpx += `  <wpt lat="${wpt.lat.toFixed(7)}" lon="${wpt.lon.toFixed(7)}">\n`;
-      if (wpt.ele !== null && wpt.ele !== undefined) {
+      if (wpt.ele !== null && wpt.ele !== undefined && Number.isFinite(wpt.ele)) {
         gpx += `    <ele>${wpt.ele.toFixed(1)}</ele>\n`;
       }
       gpx += `    <name>${escapeXml(wpt.name)}</name>\n`;
@@ -97,26 +98,36 @@ export function exportPointsToGPX(
   gpx += `    <trkseg>\n`;
 
   points.forEach(pt => {
-    const isoTime = new Date(pt.timestamp).toISOString();
+    if (!Number.isFinite(pt.lat) || !Number.isFinite(pt.lon)) return;
+    const hasValidTime = typeof pt.timestamp === 'number' && Number.isFinite(pt.timestamp);
+    const hasAlt = pt.altitude !== null && pt.altitude !== undefined && Number.isFinite(pt.altitude);
+    const hasSpeed = pt.speed !== null && pt.speed !== undefined && Number.isFinite(pt.speed);
+    const hasHeading = pt.heading !== null && pt.heading !== undefined && Number.isFinite(pt.heading);
+    const hasLean = pt.leanAngle !== undefined && pt.leanAngle !== null && Number.isFinite(pt.leanAngle);
+
     gpx += `      <trkpt lat="${pt.lat.toFixed(7)}" lon="${pt.lon.toFixed(7)}">\n`;
-    if (pt.altitude !== null) {
-      gpx += `        <ele>${pt.altitude.toFixed(2)}</ele>\n`;
+    if (hasAlt) {
+      gpx += `        <ele>${pt.altitude!.toFixed(2)}</ele>\n`;
     }
-    gpx += `        <time>${isoTime}</time>\n`;
+    if (hasValidTime) {
+      gpx += `        <time>${new Date(pt.timestamp).toISOString()}</time>\n`;
+    }
     gpx += `        <src>gps</src>\n`;
-    gpx += `        <extensions>\n`;
-    gpx += `          <gpxtpx:TrackPointExtension>\n`;
-    if (pt.speed !== null) {
-      gpx += `            <gpxtpx:speed>${pt.speed.toFixed(2)}</gpxtpx:speed>\n`;
+    if (hasSpeed || hasHeading || hasLean) {
+      gpx += `        <extensions>\n`;
+      gpx += `          <gpxtpx:TrackPointExtension>\n`;
+      if (hasSpeed) {
+        gpx += `            <gpxtpx:speed>${pt.speed!.toFixed(2)}</gpxtpx:speed>\n`;
+      }
+      if (hasHeading) {
+        gpx += `            <gpxtpx:bearing>${pt.heading!.toFixed(1)}</gpxtpx:bearing>\n`;
+      }
+      if (hasLean) {
+        gpx += `            <gpxtpx:lean>${pt.leanAngle!.toFixed(1)}</gpxtpx:lean>\n`;
+      }
+      gpx += `          </gpxtpx:TrackPointExtension>\n`;
+      gpx += `        </extensions>\n`;
     }
-    if (pt.heading !== null) {
-      gpx += `            <gpxtpx:bearing>${pt.heading.toFixed(1)}</gpxtpx:bearing>\n`;
-    }
-    if (pt.leanAngle !== undefined && pt.leanAngle !== null) {
-      gpx += `            <gpxtpx:lean>${pt.leanAngle.toFixed(1)}</gpxtpx:lean>\n`;
-    }
-    gpx += `          </gpxtpx:TrackPointExtension>\n`;
-    gpx += `        </extensions>\n`;
     gpx += `      </trkpt>\n`;
   });
 
@@ -127,8 +138,8 @@ export function exportPointsToGPX(
   return gpx;
 }
 
-function escapeXml(unsafe: string): string {
-  return unsafe.replace(/[<>&'"]/g, c => {
+function escapeXml(unsafe?: string | null): string {
+  return String(unsafe ?? '').replace(/[<>&'"]/g, c => {
     switch (c) {
       case '<': return '&lt;';
       case '>': return '&gt;';

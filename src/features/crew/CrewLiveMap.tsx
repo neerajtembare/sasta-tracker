@@ -4,7 +4,7 @@ import { GroupMemberInfo, SosAlert, CrewNotification } from './useGroupRide';
 import { CalloutPreset } from '../../platform/callouts';
 import { AppTheme, RideAnalysis } from '../../shared/types';
 import { haversineDistance, calculateForwardBearing } from '../routes/gpxParser';
-import { applyBaseMapTileLayer } from '../../platform/mapTiles';
+import { applyBaseMapTileLayer, createSafeCanvasRenderer } from '../../platform/mapTiles';
 import {
   readMigratedStorageKey,
   writeMigratedStorageKey,
@@ -21,6 +21,7 @@ import {
   getDirectionArrow,
   formatCrewMeters,
   formatCrewSpeed,
+  applyUprightCounterRotation,
 } from './crewMap/crewMapHelpers';
 import { CrewMapTopAlerts } from './crewMap/CrewMapTopAlerts';
 import {
@@ -105,8 +106,13 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
   const myMarkerRef = useRef<L.Marker | null>(null);
   const accuracyCircleRef = useRef<L.Circle | null>(null);
   const prevMyPosRef = useRef<{ lat: number; lon: number; speedKmh: number; heading: number | null } | null>(null);
+  const membersRef = useRef<GroupMemberInfo[]>(members);
+  membersRef.current = members;
+  const myLocationRef = useRef<MyLocationData | null>(myLocation);
+  myLocationRef.current = myLocation;
+  const lastClickedFocusIdRef = useRef<string | null>(null);
   const memberMarkersRef = useRef<Map<string, L.Marker>>(new Map());
-  const memberCacheRef = useRef<Map<string, { lat: number; lon: number; speedText: string; bearing: number | null; isOnline: boolean; isStopped: boolean; isHost: boolean; color: string; isStarred?: boolean }>>(new Map());
+  const memberCacheRef = useRef<Map<string, { lat: number; lon: number; name: string; speedText: string; bearing: number | null; isOnline: boolean; isStale: boolean; isStopped: boolean; isHost: boolean; color: string; isStarred?: boolean }>>(new Map());
   const sosMarkersRef = useRef<Map<string, L.Marker>>(new Map());
   const seenSosTimestampsRef = useRef<Map<string, number>>(new Map());
 
@@ -115,6 +121,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
   const hadMovingSpeedRef = useRef<boolean>(false);
   const stopTimestampRef = useRef<number | null>(null);
   const lastStopPromptTsRef = useRef<number>(0);
+  const stopIntentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [stopIntentActive, setStopIntentActive] = useState<boolean>(false);
 
   // Active Route layers
@@ -202,16 +209,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
   useEffect(() => {
     if (!mapContainerRef.current) return;
     mapContainerRef.current.style.transform = `translate(-50%, -50%) rotate(${targetMapRotation}deg)`;
-
-    const counterRotateEls = mapContainerRef.current.querySelectorAll<HTMLElement>('.upright-counter-rotate');
-    counterRotateEls.forEach(el => {
-      if (el.dataset.translateX === 'center' || el.style.transform.includes('translateX(-50%)')) {
-        el.dataset.translateX = 'center';
-        el.style.transform = `translateX(-50%) rotate(${-targetMapRotation}deg)`;
-      } else {
-        el.style.transform = `rotate(${-targetMapRotation}deg)`;
-      }
-    });
+    applyUprightCounterRotation(mapContainerRef.current, -targetMapRotation);
   }, [targetMapRotation]);
 
   // Trailing polyline layers
@@ -326,21 +324,27 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
 
   // Focus specific rider when requested externally (e.g. from formation list)
   useEffect(() => {
-    if (focusedRiderId) {
-      setSelectedRiderId(focusedRiderId);
-      if (focusedRiderId === 'me') {
-        if (myLocation && mapInstanceRef.current) {
-          mapInstanceRef.current.flyTo([myLocation.lat, myLocation.lon], 16, { animate: true, duration: 0.8 });
-        }
-      } else {
-        const m = members.find(member => member.riderId === focusedRiderId);
-        if (m && m.location && mapInstanceRef.current) {
-          triggerHaptic(20);
-          mapInstanceRef.current.flyTo([m.location.lat, m.location.lon], 16, { animate: true, duration: 0.8 });
-        }
+    if (!focusedRiderId) return;
+    setSelectedRiderId(focusedRiderId);
+
+    if (lastClickedFocusIdRef.current === focusedRiderId) {
+      lastClickedFocusIdRef.current = null;
+      return;
+    }
+
+    if (focusedRiderId === 'me') {
+      const loc = myLocationRef.current;
+      if (loc && mapInstanceRef.current) {
+        mapInstanceRef.current.flyTo([loc.lat, loc.lon], 16, { animate: true, duration: 0.8 });
+      }
+    } else {
+      const m = membersRef.current.find(member => member.riderId === focusedRiderId);
+      if (m && m.location && mapInstanceRef.current) {
+        triggerHaptic(20);
+        mapInstanceRef.current.flyTo([m.location.lat, m.location.lon], 16, { animate: true, duration: 0.8 });
       }
     }
-  }, [focusedRiderId, members, myLocation]);
+  }, [focusedRiderId]);
 
   const isLight = theme === 'light';
 
@@ -394,10 +398,25 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       } else if (now - stopTimestampRef.current > 45000 && now - lastStopPromptTsRef.current > 180000) {
         lastStopPromptTsRef.current = now;
         setStopIntentActive(true);
-        setTimeout(() => setStopIntentActive(false), 12000);
+        if (stopIntentTimerRef.current) {
+          clearTimeout(stopIntentTimerRef.current);
+        }
+        stopIntentTimerRef.current = setTimeout(() => {
+          stopIntentTimerRef.current = null;
+          setStopIntentActive(false);
+        }, 12000);
       }
     }
   }, [myLocation?.speedKmh, isOnRadar, stopIntentEnabled]);
+
+  useEffect(() => {
+    return () => {
+      if (stopIntentTimerRef.current) {
+        clearTimeout(stopIntentTimerRef.current);
+        stopIntentTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Note: Convoy safety, battery, runaway, separation & roll call watchdogs run globally in App.tsx via convoyWatchdog
 
@@ -409,8 +428,17 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       delete (mapContainerRef.current as any)._leaflet_id;
     }
 
-    const initialLat = myLocation?.lat || members.find(m => m.location)?.location?.lat || 18.5204;
-    const initialLon = myLocation?.lon || members.find(m => m.location)?.location?.lon || 73.8567;
+    const firstMemberLoc = members.find(m => m.location)?.location;
+    const initialLat = Number.isFinite(myLocation?.lat)
+      ? myLocation!.lat
+      : Number.isFinite(firstMemberLoc?.lat)
+      ? firstMemberLoc!.lat
+      : 18.5204;
+    const initialLon = Number.isFinite(myLocation?.lon)
+      ? myLocation!.lon
+      : Number.isFinite(firstMemberLoc?.lon)
+      ? firstMemberLoc!.lon
+      : 73.8567;
 
     const map = L.map(mapContainerRef.current, {
       center: [initialLat, initialLon],
@@ -418,6 +446,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       zoomControl: false,
       attributionControl: false,
       preferCanvas: true,
+      renderer: createSafeCanvasRenderer(),
     });
 
     map.on('dragstart', () => {
@@ -450,7 +479,9 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       try {
         map.stop();
       } catch { }
-      map.remove();
+      try {
+        map.remove();
+      } catch { }
       mapInstanceRef.current = null;
     };
   }, []);
@@ -632,7 +663,9 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
 
     const prev = prevMyPosRef.current as any;
     const isFirstTime = !myMarkerRef.current || !prev;
-    const profileChanged = prev && (prev.name !== myRiderName || prev.color !== color || prev.orientationMode !== orientationMode || prev.isHost !== isHost || prev.targetMapRotation !== targetMapRotation);
+    const hadHeading = prev ? (prev.heading !== null && prev.heading !== undefined) : false;
+    const hasHeading = heading !== null;
+    const profileChanged = prev && (prev.name !== myRiderName || prev.color !== color || prev.orientationMode !== orientationMode || prev.isHost !== isHost || hadHeading !== hasHeading);
 
     // Google Maps-style GPS Accuracy Halo Circle
     const accuracyRadius = Math.max(6, Math.min(myLocation.accuracy || 15, 60));
@@ -696,22 +729,27 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       myMarkerRef.current = L.marker(pos, { icon, zIndexOffset: 1000 }).addTo(map);
       myMarkerRef.current.on('click', () => {
         triggerHaptic(25);
+        lastClickedFocusIdRef.current = 'me';
         setSelectedRiderId('me');
+        onSelectRider?.('me');
       });
-      prevMyPosRef.current = { lat: myLocation.lat, lon: myLocation.lon, speedKmh: myLocation.speedKmh, heading, name: myRiderName, color, orientationMode, isHost, targetMapRotation } as any;
+      prevMyPosRef.current = { lat: myLocation.lat, lon: myLocation.lon, speedKmh: myLocation.speedKmh, heading, name: myRiderName, color, orientationMode, isHost } as any;
     } else {
       myMarkerRef.current.setLatLng(pos);
 
       // In-place rotation or full re-render on profile/mode changes
       if (isFirstTime || profileChanged) {
         myMarkerRef.current.setIcon(icon);
-        prevMyPosRef.current = { lat: myLocation.lat, lon: myLocation.lon, speedKmh: myLocation.speedKmh, heading, name: myRiderName, color, orientationMode, isHost, targetMapRotation } as any;
+        prevMyPosRef.current = { lat: myLocation.lat, lon: myLocation.lon, speedKmh: myLocation.speedKmh, heading, name: myRiderName, color, orientationMode, isHost } as any;
       } else {
         const el = myMarkerRef.current.getElement();
-        if (el && heading !== null) {
-          const beamEl = el.querySelector('.live-rider-beam-me') as HTMLElement | null;
-          if (beamEl) {
-            beamEl.style.transform = `rotate(${arrowRotation}deg)`;
+        if (el) {
+          applyUprightCounterRotation(el, counterRotation);
+          if (heading !== null) {
+            const beamEl = el.querySelector('.live-rider-beam-me') as HTMLElement | null;
+            if (beamEl) {
+              beamEl.style.transform = `rotate(${arrowRotation}deg)`;
+            }
           }
         }
       }
@@ -735,14 +773,15 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
         // Forward look-ahead: offset camera ~100m ahead along heading
         const offsetMeters = 100;
         const rad = (heading * Math.PI) / 180;
+        const cosLat = Math.max(0.01, Math.cos((myLocation.lat * Math.PI) / 180));
         const dLat = (offsetMeters / 111320) * Math.cos(rad);
-        const dLon = (offsetMeters / (111320 * Math.cos((myLocation.lat * Math.PI) / 180))) * Math.sin(rad);
+        const dLon = (offsetMeters / (111320 * cosLat)) * Math.sin(rad);
         map.panTo([myLocation.lat + dLat, myLocation.lon + dLon], { animate: true, duration: 0.5 });
       } else {
         map.panTo(pos, { animate: true, duration: 0.5 });
       }
     }
-  }, [myLocation, myRiderName, myColor, selectedRiderId, isHost, orientationMode, targetMapRotation]);
+  }, [myLocation, myRiderName, myColor, selectedRiderId, isHost, orientationMode]);
 
   // ─── Update Member Markers (Optimized Delta Cache, Lag-Free) ───
   useEffect(() => {
@@ -829,19 +868,23 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
         marker = L.marker(pos, { icon, zIndexOffset: 900 }).addTo(map);
         marker.on('click', () => {
           triggerHaptic(20);
+          lastClickedFocusIdRef.current = m.riderId;
           setSelectedRiderId(m.riderId);
           if (onSelectRider) onSelectRider(m.riderId);
-          if (m.location) {
-            map.flyTo([m.location.lat, m.location.lon], 16, { animate: true, duration: 0.6 });
+          const latestMember = membersRef.current.find(member => member.riderId === m.riderId);
+          if (latestMember?.location) {
+            map.flyTo([latestMember.location.lat, latestMember.location.lon], 16, { animate: true, duration: 0.6 });
           }
         });
         memberMarkersRef.current.set(m.riderId, marker);
         memberCacheRef.current.set(m.riderId, {
           lat: m.location.lat,
           lon: m.location.lon,
+          name: safeName,
           speedText: statusTag,
           bearing: bearing ?? null,
           isOnline,
+          isStale,
           isStopped,
           isHost: m.isHost,
           color,
@@ -860,14 +903,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
               arrowEl.style.transform = `rotate(${memberArrowRotation}deg)`;
             }
           }
-          const uprightEls = el.querySelectorAll('.upright-counter-rotate') as NodeListOf<HTMLElement>;
-          uprightEls.forEach((upEl) => {
-            if (upEl.textContent?.includes(m.name) || upEl.textContent?.includes('LEADER')) {
-              upEl.style.transform = `translateX(-50%) rotate(${memberCounterRotation}deg)`;
-            } else {
-              upEl.style.transform = `rotate(${memberCounterRotation}deg)`;
-            }
-          });
+          applyUprightCounterRotation(el, memberCounterRotation);
 
           // In-place speed/status tag text and color update (avoids full icon rebuild for speed changes)
           const speedEl = el.querySelector('.live-rider-speed') as HTMLElement | null;
@@ -879,8 +915,17 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
           }
         }
 
-        // Only rebuild DOM icon if identity, host status or online state changed
-        const identityOrStateChanged = !prev || prev.isOnline !== isOnline || prev.isHost !== m.isHost || prev.color !== color;
+        // Only rebuild DOM icon if identity, host status, arrow visibility, stale state, or online state changed
+        const hadArrow = prev ? (prev.bearing !== null && prev.bearing !== undefined) : false;
+        const hasArrow = bearing !== null && bearing !== undefined;
+        const identityOrStateChanged =
+          !prev ||
+          prev.name !== safeName ||
+          prev.isOnline !== isOnline ||
+          prev.isStale !== isStale ||
+          prev.isHost !== m.isHost ||
+          prev.color !== color ||
+          hadArrow !== hasArrow;
         if (identityOrStateChanged) {
           marker.setIcon(icon);
         }
@@ -888,16 +933,18 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
         memberCacheRef.current.set(m.riderId, {
           lat: m.location.lat,
           lon: m.location.lon,
+          name: safeName,
           speedText: statusTag,
           bearing: bearing ?? null,
           isOnline,
+          isStale,
           isStopped,
           isHost: m.isHost,
           color,
         });
       }
     });
-  }, [members, isOnRadar, targetMapRotation, orientationMode, myHeading]);
+  }, [members, isOnRadar, orientationMode, myHeading]);
 
   // SOS Marker (Crisp solid alert marker)
   useEffect(() => {
@@ -1036,6 +1083,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       mapInstanceRef.current.fitBounds(bounds, { padding: [safePad, safePad], maxZoom: 15, animate: true });
     }
     setSelectedRiderId(null);
+    onSelectRider?.('');
   };
 
   // Recenter on My Location
@@ -1143,7 +1191,10 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
           member={selectedMember}
           leaderId={leaderId}
           trailedRiderId={trailedRiderId}
-          onClose={() => setSelectedRiderId('me')}
+          onClose={() => {
+            setSelectedRiderId('me');
+            onSelectRider?.('');
+          }}
           onTrailRider={onTrailRider}
           onSetSquadLeader={onSetSquadLeader}
         />

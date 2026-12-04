@@ -119,6 +119,24 @@ export function calculateHysteresisElevation(
 
   return { gain: Math.round(totalGain), loss: Math.round(totalLoss) };
 }
+function parseOptionalFloat(parent: Element, selector: string): number | null {
+  const el = parent.querySelector(selector);
+  if (!el || !el.textContent) return null;
+  const val = parseFloat(el.textContent);
+  return Number.isFinite(val) ? val : null;
+}
+
+function parseOptionalInt(parent: Element, selector: string): number | null {
+  const el = parent.querySelector(selector);
+  if (!el || !el.textContent) return null;
+  const val = parseInt(el.textContent, 10);
+  return Number.isFinite(val) ? val : null;
+}
+
+function parseOptionalExtensionFloat(parent: Element, tag: string): number | null {
+  return parseOptionalFloat(parent, tag) ?? parseOptionalFloat(parent, `TrackPointExtension > ${tag}`);
+}
+
 export function parseGPX(xmlText: string, minStopSeconds: number = 300): RideAnalysis {
   if (!xmlText || typeof xmlText !== 'string' || xmlText.trim().length === 0) {
     throw new Error('GPX content is empty or unreadable.');
@@ -168,57 +186,38 @@ export function parseGPX(xmlText: string, minStopSeconds: number = 300): RideAna
     let segMovingDistM = 0;
     let segMovingTime = 0;
 
-    segData.ptsElements.forEach((ptEl, i) => {
+    segData.ptsElements.forEach((ptEl) => {
       const rawLat = ptEl.getAttribute('lat');
       const rawLon = ptEl.getAttribute('lon');
       if (rawLat === null || rawLon === null) return;
       const lat = parseFloat(rawLat);
       const lon = parseFloat(rawLon);
-      if (isNaN(lat) || isNaN(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat === 0 && lon === 0)) return;
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat === 0 && lon === 0)) return;
 
-      const eleEl = ptEl.querySelector('ele');
-      const ele = eleEl && eleEl.textContent ? parseFloat(eleEl.textContent) : null;
+      const ele = parseOptionalFloat(ptEl, 'ele');
 
       const timeEl = ptEl.querySelector('time');
       const time = timeEl && timeEl.textContent ? timeEl.textContent.trim() : null;
 
-      const satEl = ptEl.querySelector('sat');
-      const sat = satEl && satEl.textContent ? parseInt(satEl.textContent, 10) : null;
-
-      const hdopEl = ptEl.querySelector('hdop');
-      const hdop = hdopEl && hdopEl.textContent ? parseFloat(hdopEl.textContent) : null;
-
-      const vdopEl = ptEl.querySelector('vdop');
-      const vdop = vdopEl && vdopEl.textContent ? parseFloat(vdopEl.textContent) : null;
-
-      const pdopEl = ptEl.querySelector('pdop');
-      const pdop = pdopEl && pdopEl.textContent ? parseFloat(pdopEl.textContent) : null;
-
-      const geoidEl = ptEl.querySelector('geoidheight');
-      const geoidheight = geoidEl && geoidEl.textContent ? parseFloat(geoidEl.textContent) : null;
+      const sat = parseOptionalInt(ptEl, 'sat');
+      const hdop = parseOptionalFloat(ptEl, 'hdop');
+      const vdop = parseOptionalFloat(ptEl, 'vdop');
+      const pdop = parseOptionalFloat(ptEl, 'pdop');
+      const geoidheight = parseOptionalFloat(ptEl, 'geoidheight');
 
       // Extensions
-      let speedMs: number | null = null;
-      const speedEl = ptEl.querySelector('speed') || ptEl.querySelector('TrackPointExtension > speed');
-      if (speedEl && speedEl.textContent) {
-        speedMs = parseFloat(speedEl.textContent);
+      let speedMs = parseOptionalExtensionFloat(ptEl, 'speed');
+      if (speedMs !== null && speedMs < 0) speedMs = null;
+
+      let bearingDeg = parseOptionalExtensionFloat(ptEl, 'bearing');
+      if (bearingDeg !== null) {
+        bearingDeg = ((bearingDeg % 360) + 360) % 360;
       }
 
-      let bearingDeg: number | null = null;
-      const bearingEl = ptEl.querySelector('bearing') || ptEl.querySelector('TrackPointExtension > bearing');
-      if (bearingEl && bearingEl.textContent) {
-        bearingDeg = parseFloat(bearingEl.textContent);
-      }
+      const recordedLean = parseOptionalExtensionFloat(ptEl, 'lean');
 
-      let recordedLean: number | null = null;
-      const leanEl = ptEl.querySelector('lean') || ptEl.querySelector('TrackPointExtension > lean');
-      if (leanEl && leanEl.textContent) {
-        const val = parseFloat(leanEl.textContent);
-        if (!isNaN(val)) recordedLean = val;
-      }
-
-      // Delta calculation with previous point
-      if (i > 0) {
+      // Delta calculation with previous valid point in this segment
+      if (segPoints.length > 0) {
         const prev = segPoints[segPoints.length - 1];
         const stepDistM = haversineDistance(prev.lat, prev.lon, lat, lon);
 
@@ -325,7 +324,7 @@ export function parseGPX(xmlText: string, minStopSeconds: number = 300): RideAna
           geoidheight,
           segmentIndex: segIndex,
           distanceFromStartKm: cumulativeDistMeters / 1000,
-          estimatedLeanAngle: 0,
+          estimatedLeanAngle: recordedLean !== null ? Math.round(recordedLean) : 0,
         };
         segPoints.push(point);
         allPoints.push(point);

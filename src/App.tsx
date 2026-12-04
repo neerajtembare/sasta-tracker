@@ -55,7 +55,10 @@ export default function App() {
     try {
       if (typeof window !== 'undefined') {
         const params = new URLSearchParams(window.location.search);
-        if (params.get('tab')) return params.get('tab') as AppTab;
+        const tabParam = params.get('tab');
+        if (tabParam && ['home', 'analysis', 'cockpit', 'crew', 'faq'].includes(tabParam)) {
+          return tabParam as AppTab;
+        }
         if (params.get('room') || params.get('crew') || params.get('squad')) return 'crew';
         const sessionTab = sessionStorage.getItem('throttlelog_session_tab') || sessionStorage.getItem('sasta_session_tab');
         if (sessionTab && ['home', 'cockpit', 'crew', 'faq'].includes(sessionTab)) {
@@ -70,32 +73,57 @@ export default function App() {
     return 'home';
   });
 
-  const setCurrentTab = useCallback((action: AppTab | ((prev: AppTab) => AppTab), pushHistory: boolean = true) => {
-    setCurrentTabState(prev => {
-      const next = typeof action === 'function' ? action(prev) : action;
-      try {
-        sessionStorage.setItem('throttlelog_session_tab', next);
-        sessionStorage.setItem('sasta_session_tab', next);
-        writeMigratedStorageKey({
-          key: 'throttlelog_active_tab',
-          value: next,
-          legacyKey: 'sasta_active_tab',
-        });
-      } catch { }
+  const pendingTabHistoryRef = useRef<boolean>(false);
+  const hasMountedTabSyncRef = useRef<boolean>(false);
 
-      if (pushHistory && next !== prev && typeof window !== 'undefined') {
-        try {
-          const url = new URL(window.location.href);
-          url.searchParams.set('tab', next);
-          window.history.pushState({ sastaTab: next }, '', url.toString());
-        } catch { }
-      }
-      return next;
-    });
+  const setCurrentTab = useCallback((action: AppTab | ((prev: AppTab) => AppTab), pushHistory: boolean = true) => {
+    pendingTabHistoryRef.current = pushHistory;
+    setCurrentTabState(action);
   }, []);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('throttlelog_session_tab', currentTab);
+      sessionStorage.setItem('sasta_session_tab', currentTab);
+      writeMigratedStorageKey({
+        key: 'throttlelog_active_tab',
+        value: currentTab,
+        legacyKey: 'sasta_active_tab',
+      });
+    } catch { }
+
+    if (!hasMountedTabSyncRef.current) {
+      hasMountedTabSyncRef.current = true;
+      pendingTabHistoryRef.current = false;
+      return;
+    }
+
+    const shouldPush = pendingTabHistoryRef.current;
+    pendingTabHistoryRef.current = false;
+    if (shouldPush && typeof window !== 'undefined') {
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.get('tab') !== currentTab) {
+          url.searchParams.set('tab', currentTab);
+          window.history.pushState({ sastaTab: currentTab }, '', url.toString());
+        }
+      } catch { }
+    }
+  }, [currentTab]);
   // Don't preload demo ride — let landing page be the entry point
   const [analysis, setAnalysis] = useState<RideAnalysis | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const sessionNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showSessionNotice = useCallback((message: string, durationMs: number = 4000) => {
+    if (sessionNoticeTimerRef.current) {
+      clearTimeout(sessionNoticeTimerRef.current);
+    }
+    setSessionNotice(message);
+    sessionNoticeTimerRef.current = setTimeout(() => {
+      sessionNoticeTimerRef.current = null;
+      setSessionNotice(null);
+    }, durationMs);
+  }, []);
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
   const [isRecordingLive, setIsRecordingLive] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -125,18 +153,23 @@ export default function App() {
     return (saved === 'light' || saved === 'dark') ? (saved as AppTheme) : 'dark';
   });
 
-  const toggleTheme = () => {
-    setTheme(prev => {
-      const next = prev === 'dark' ? 'light' : 'dark';
-      writeMigratedStorageKey({
-        key: 'throttlelog_theme',
-        value: next,
-        legacyKey: 'sasta_theme',
-      });
-      schedulePersistentVaultSync();
-      return next;
+  const hasMountedThemeRef = useRef<boolean>(false);
+  const toggleTheme = useCallback(() => {
+    setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  useEffect(() => {
+    if (!hasMountedThemeRef.current) {
+      hasMountedThemeRef.current = true;
+      return;
+    }
+    writeMigratedStorageKey({
+      key: 'throttlelog_theme',
+      value: theme,
+      legacyKey: 'sasta_theme',
     });
-  };
+    schedulePersistentVaultSync();
+  }, [theme]);
 
   // Keep <html class="dark">, color-scheme, body bg, and browser theme-color synchronized with theme
   useEffect(() => {
@@ -347,9 +380,8 @@ export default function App() {
   const handleConfirmCrashSos = useCallback(() => {
     setCrashModalEvent(null);
     triggerSosRef.current();
-    setSessionNotice('🚨 Emergency SOS automatically broadcast to squad after impact!');
-    setTimeout(() => setSessionNotice(null), 8000);
-  }, []);
+    showSessionNotice('🚨 Emergency SOS automatically broadcast to squad after impact!', 8000);
+  }, [showSessionNotice]);
 
   const handleCancelCrashSos = useCallback(() => {
     setCrashModalEvent(null);
@@ -376,7 +408,22 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [convoyAlert]);
 
-  // Periodic Convoy Watchdog (Checks Battery <=15% and <=8%, Runaway >1.2km, Separation >1km, Route Deviation >450m, 20-min Roll Call)
+  const watchdogSnapshotRef = useRef({
+    myLocation,
+    myBattery: groupRide.myBattery,
+    members: groupRide.members,
+    activeRoutePoints: undefined as Array<{ lat: number; lon: number }> | undefined,
+    unitSystem,
+  });
+  watchdogSnapshotRef.current = {
+    myLocation,
+    myBattery: groupRide.myBattery,
+    members: groupRide.members,
+    activeRoutePoints: analysis?.points?.map(p => ({ lat: p.lat, lon: p.lon })),
+    unitSystem,
+  };
+
+  // Periodic Convoy Watchdog (kept stable across 1Hz GPS ticks via watchdogSnapshotRef)
   useEffect(() => {
     const isConvoyActive = (gps.isTrackingActive ?? true) && (groupRide.isOnRadar || isRecordingLive);
     if (!isConvoyActive) {
@@ -386,13 +433,14 @@ export default function App() {
 
     const sessionKey = groupRide.isOnRadar ? `crew:${groupRide.roomCode}` : 'solo';
     const interval = setInterval(() => {
+      const snap = watchdogSnapshotRef.current;
       runConvoyWatchdog({
         sessionKey,
-        myLocation,
-        myBattery: groupRide.myBattery,
-        members: groupRide.members,
-        activeRoutePoints: analysis?.points?.map(p => ({ lat: p.lat, lon: p.lon })),
-        unitSystem,
+        myLocation: snap.myLocation,
+        myBattery: snap.myBattery,
+        members: snap.members,
+        activeRoutePoints: snap.activeRoutePoints,
+        unitSystem: snap.unitSystem,
         onAlertBanner: (alert) => {
           setConvoyAlert({
             id: 'alert_' + Date.now(),
@@ -408,11 +456,6 @@ export default function App() {
     groupRide.isOnRadar,
     groupRide.roomCode,
     isRecordingLive,
-    myLocation,
-    groupRide.myBattery,
-    groupRide.members,
-    analysis?.points,
-    unitSystem,
     gps.isTrackingActive,
   ]);
 
@@ -513,8 +556,7 @@ export default function App() {
         }
         if (res.restoredRides > 0) {
           window.dispatchEvent(new CustomEvent('throttlelog-garage-updated'));
-          setSessionNotice(`Restored ${res.restoredRides} saved ride${res.restoredRides === 1 ? '' : 's'} from local backup.`);
-          setTimeout(() => setSessionNotice(null), 5000);
+          showSessionNotice(`Restored ${res.restoredRides} saved ride${res.restoredRides === 1 ? '' : 's'} from local backup.`, 5000);
         }
       })
       .catch(() => {});
@@ -549,17 +591,15 @@ export default function App() {
       groupRide.toggleOnRadar(false);
       stopNativeRadarKeepAlive();
       setMyLocation(null);
-      setSessionNotice('Privacy Mode Active: GPS hardware and radar broadcasts stopped.');
-      setTimeout(() => setSessionNotice(null), 5000);
+      showSessionNotice('Privacy Mode Active: GPS hardware and radar broadcasts stopped.', 5000);
       triggerHaptic(30);
     } else {
       controls.startGpsTracking();
       groupRide.toggleOnRadar(true);
-      setSessionNotice('Live Tracking Active: GPS location and squad radar resumed.');
-      setTimeout(() => setSessionNotice(null), 5000);
+      showSessionNotice('Live Tracking Active: GPS location and squad radar resumed.', 5000);
       triggerHaptic(30);
     }
-  }, [gps.isTrackingActive, groupRide, controls]);
+  }, [gps.isTrackingActive, groupRide, controls, showSessionNotice]);
 
   // Check URL query for room invite link (e.g. ?crew=SUNDAY or ?rider=Rahul for first-time setup)
   // Never overwrite an already-customized rider profile from a query string
@@ -571,7 +611,13 @@ export default function App() {
     const riderParam = params.get('rider') || params.get('name') || params.get('who');
     if (riderParam || roomParam) {
       hasProcessedInviteRef.current = true;
-      setCurrentTab('crew');
+      try {
+        const cleanUrl = new URL(window.location.href);
+        ['room', 'crew', 'squad', 'rider', 'name', 'who'].forEach(k => cleanUrl.searchParams.delete(k));
+        cleanUrl.searchParams.set('tab', 'crew');
+        window.history.replaceState({ sastaTab: 'crew' }, '', cleanUrl.toString());
+      } catch { }
+      setCurrentTab('crew', false);
       const hasNamedProfile = Boolean(groupRide.riderName && groupRide.riderName !== 'Rider');
       const inviteSuggestedName = !hasNamedProfile ? riderParam?.trim() : undefined;
       const activeName = inviteSuggestedName || groupRide.riderName;
@@ -580,13 +626,9 @@ export default function App() {
       } else if (inviteSuggestedName) {
         groupRide.updateRiderName(inviteSuggestedName);
       }
-      setSessionNotice(`Welcome ${activeName}! Live on Crew Radar${roomParam ? ` in Squad [${roomParam.trim().toUpperCase()}]` : ''}.`);
-      setTimeout(() => setSessionNotice(null), 6000);
-      try {
-        window.history.replaceState({}, '', window.location.pathname);
-      } catch { }
+      showSessionNotice(`Welcome ${activeName}! Live on Crew Radar${roomParam ? ` in Squad [${roomParam.trim().toUpperCase()}]` : ''}.`, 6000);
     }
-  }, [groupRide.riderName, groupRide.joinRoom, groupRide.updateRiderName]);
+  }, [groupRide.riderName, groupRide.joinRoom, groupRide.updateRiderName, setCurrentTab, showSessionNotice]);
 
   // Synchronize GPS coordinates directly from unified hook into groupRide and myLocation
   useEffect(() => {
@@ -687,8 +729,8 @@ export default function App() {
 
   const handleLoadSample = async (gpxData?: string, name?: string) => {
     try {
-      let dataToParse = gpxData;
-      let sampleName = name;
+      let dataToParse = typeof gpxData === 'string' && gpxData.trim().length > 0 ? gpxData : undefined;
+      let sampleName = typeof name === 'string' ? name : undefined;
       if (!dataToParse) {
         const sampleMod = await import('./shared/sampleRide');
         dataToParse = sampleMod.SAMPLE_GPX_DATA;
@@ -704,8 +746,7 @@ export default function App() {
       setCurrentTab('analysis');
       setErrorMessage(null);
       // Show session-only data notice
-      setSessionNotice('Ride loaded in session only. Refresh to clear, or use My Rides → Save to keep it.');
-      setTimeout(() => setSessionNotice(null), 5000);
+      showSessionNotice('Ride loaded in session only. Refresh to clear, or use My Rides → Save to keep it.', 5000);
     } catch (err: any) {
       setErrorMessage('Could not load sample GPX: ' + err.message);
     }
@@ -722,12 +763,12 @@ export default function App() {
       setScrubIndex(null);
       setCurrentTab('analysis');
       setErrorMessage(null);
-      if (rideId) {
-        setSessionNotice(`Loaded "${parsed.name}" from your Garage.`);
-      } else {
-        setSessionNotice('Ride loaded in session only. Refresh to clear, or use My Rides → Save to keep it.');
-      }
-      setTimeout(() => setSessionNotice(null), 5000);
+      showSessionNotice(
+        rideId
+          ? `Loaded "${parsed.name}" from your Garage.`
+          : 'Ride loaded in session only. Refresh to clear, or use My Rides → Save to keep it.',
+        5000
+      );
     } catch (err: any) {
       setErrorMessage('Failed to parse GPX: ' + err.message);
     }
@@ -779,25 +820,22 @@ export default function App() {
           gpxContent: gpxText,
         });
         setCurrentRideId(saved.id);
-        setSessionNotice('Saved to Garage.');
-        setTimeout(() => setSessionNotice(null), 4000);
+        showSessionNotice('Saved to Garage.', 4000);
       } catch (saveErr: any) {
         console.warn('Auto-save failed:', saveErr);
-        setSessionNotice('Could not auto-save. Save manually.');
-        setTimeout(() => setSessionNotice(null), 5000);
+        showSessionNotice('Could not auto-save. Save manually.', 5000);
       }
     } catch (err: any) {
       setErrorMessage('Error analyzing recorded ride: ' + err.message);
     }
-  }, [groupRide.isOnRadar, groupRide.roomCode, setCurrentTab, gps.mountMode]);
+  }, [groupRide.isOnRadar, groupRide.roomCode, setCurrentTab, gps.mountMode, showSessionNotice]);
 
   const handleStartRecording = useCallback(() => {
     controls.startNewRecording();
     setIsRecordingLive(true);
     triggerHaptic(50);
-    setSessionNotice('Recording track to Garage.');
-    setTimeout(() => setSessionNotice(null), 3000);
-  }, [controls]);
+    showSessionNotice('Recording track to Garage.', 3000);
+  }, [controls, showSessionNotice]);
 
   const startSoloRideFlow = useCallback((mountMode: 'handlebar' | 'pocket' = 'handlebar', view: 'map' | 'cockpit' = 'cockpit') => {
     // Ensure Solo Rides NEVER publish rider location or show crew peers on the full map, while keeping hardware GPS active
@@ -817,13 +855,13 @@ export default function App() {
     startNativeRadarKeepAlive(mountMode === 'pocket');
     handleStartRecording();
     setCurrentTab(view === 'map' ? 'crew' : 'cockpit');
-    setSessionNotice(
+    showSessionNotice(
       mountMode === 'pocket'
         ? 'Pocket Mode Active: Lock phone in pocket. Solo ride private on this phone.'
-        : 'Handlebar Mount Active: Screen awake. Solo ride private on this phone.'
+        : 'Handlebar Mount Active: Screen awake. Solo ride private on this phone.',
+      5000
     );
-    setTimeout(() => setSessionNotice(null), 5000);
-  }, [controls, gps.isTrackingActive, groupRide, handleStartRecording, setCurrentTab]);
+  }, [controls, gps.isTrackingActive, groupRide, handleStartRecording, setCurrentTab, showSessionNotice]);
 
   const handleStartSoloRideWithOptions = useCallback((options: { mountMode: 'handlebar' | 'pocket'; view: 'map' | 'cockpit' }) => {
     setIsSoloRideModalOpen(false);
@@ -838,14 +876,14 @@ export default function App() {
     setAnalysis(route);
     setCurrentRideId(null);
     setScrubIndex(null);
-    setSessionNotice(
+    showSessionNotice(
       canBroadcast
         ? `Route to "${route.name}" set & shared with squad (${route.totalDistanceKm} km)`
-        : `Route to "${route.name}" loaded (${route.totalDistanceKm} km)`
+        : `Route to "${route.name}" loaded (${route.totalDistanceKm} km)`,
+      5000
     );
-    setTimeout(() => setSessionNotice(null), 5000);
     setCurrentTab('cockpit');
-  }, [groupRide.isOnRadar, setCurrentTab]);
+  }, [groupRide.isOnRadar, setCurrentTab, showSessionNotice]);
 
   const handleClearActiveRoute = useCallback(() => {
     isLocallyInitiatedRouteRef.current = false;
@@ -862,8 +900,7 @@ export default function App() {
 
     // If accidental recording, under 2 points, or less than 80 meters, cleanly discard without blocking
     if (pts.length < 2 || gps.totalDistanceMeters < 80) {
-      setSessionNotice('Recording cancelled (track was too short to save).');
-      setTimeout(() => setSessionNotice(null), 3500);
+      showSessionNotice('Recording cancelled (track was too short to save).', 3500);
       return;
     }
 
@@ -874,7 +911,7 @@ export default function App() {
     );
     // Stay on map and present in-map ride summary
     handleLiveRideRecorded(gpxString, true);
-  }, [controls, gps.totalDistanceMeters, gps.markedWaypoints, handleLiveRideRecorded]);
+  }, [controls, gps.totalDistanceMeters, gps.markedWaypoints, handleLiveRideRecorded, showSessionNotice]);
 
   const automationHandlersRef = useRef({
     isRecordingLive,
@@ -983,8 +1020,7 @@ export default function App() {
         gpxContent: gpxText,
       });
       setCurrentRideId(saved.id);
-      setSessionNotice(`"${saved.name}" saved to your Garage!`);
-      setTimeout(() => setSessionNotice(null), 4000);
+      showSessionNotice(`"${saved.name}" saved to your Garage!`, 4000);
     } catch (e: any) {
       setErrorMessage('Failed to save ride to Garage: ' + (e.message || String(e)));
     }
@@ -1019,6 +1055,27 @@ export default function App() {
     setIsStopEditorOpen(true);
   };
 
+  const applyUpdatedStops = (updatedStops: PitStop[], syncErrorLabel: string) => {
+    if (!analysis) return;
+    const prevStopsSec = analysis.pitStops.reduce((acc, s) => acc + (s.durationSeconds || 0), 0);
+    const nextStopsSec = updatedStops.reduce((acc, s) => acc + (s.durationSeconds || 0), 0);
+    const updated: RideAnalysis = {
+      ...analysis,
+      pitStops: updatedStops,
+      stoppedTimeSeconds: Math.max(0, analysis.stoppedTimeSeconds + (nextStopsSec - prevStopsSec)),
+    };
+    setAnalysis(updated);
+
+    if (currentRideId) {
+      try {
+        const gpxText = exportAnalysisToGPX(updated);
+        updateGarageRide(currentRideId, { gpxContent: gpxText });
+      } catch (e) {
+        console.warn(syncErrorLabel, e);
+      }
+    }
+  };
+
   const handleSaveStop = (savedStop: PitStop) => {
     if (!analysis) return;
     const existingIdx = analysis.pitStops.findIndex(s => s.id === savedStop.id);
@@ -1029,41 +1086,13 @@ export default function App() {
     } else {
       updatedStops = [...analysis.pitStops, savedStop].sort((a, b) => a.distanceKm - b.distanceKm);
     }
-    const totalStoppedSec = updatedStops.reduce((acc, s) => acc + s.durationSeconds, 0);
-    const updated = {
-      ...analysis,
-      pitStops: updatedStops,
-      stoppedTimeSeconds: Math.max(analysis.stoppedTimeSeconds, totalStoppedSec),
-    };
-    setAnalysis(updated);
-
-    if (currentRideId) {
-      try {
-        const gpxText = exportAnalysisToGPX(updated);
-        updateGarageRide(currentRideId, { gpxContent: gpxText });
-      } catch (e) {
-        console.warn('Failed to sync stop with garage:', e);
-      }
-    }
+    applyUpdatedStops(updatedStops, 'Failed to sync stop with garage:');
   };
 
   const handleDeleteStop = (stopId: string) => {
     if (!analysis) return;
     const updatedStops = analysis.pitStops.filter(s => s.id !== stopId);
-    const updated = {
-      ...analysis,
-      pitStops: updatedStops,
-    };
-    setAnalysis(updated);
-
-    if (currentRideId) {
-      try {
-        const gpxText = exportAnalysisToGPX(updated);
-        updateGarageRide(currentRideId, { gpxContent: gpxText });
-      } catch (e) {
-        console.warn('Failed to sync deleted stop with garage:', e);
-      }
-    }
+    applyUpdatedStops(updatedStops, 'Failed to sync deleted stop with garage:');
   };
 
   const handleSaveRideName = (newName: string) => {
@@ -1081,8 +1110,7 @@ export default function App() {
           name: newName,
           gpxContent: gpxText,
         });
-        setSessionNotice('Title updated in your Garage!');
-        setTimeout(() => setSessionNotice(null), 3000);
+        showSessionNotice('Title updated in your Garage!', 3000);
       } catch (e) {
         console.warn('Failed to update garage ride title:', e);
       }
@@ -1111,8 +1139,7 @@ export default function App() {
           gpxContent: gpxText,
           distanceKm: calib.userDistanceOverrideKm ?? updated.totalDistanceKm,
         });
-        setSessionNotice('Bike specs updated in your Garage!');
-        setTimeout(() => setSessionNotice(null), 3000);
+        showSessionNotice('Bike specs updated in your Garage!', 3000);
       } catch (e) {
         console.warn('Failed to sync calibration with garage:', e);
       }
@@ -1388,7 +1415,7 @@ export default function App() {
             onSetFocusedCoordinate={setFocusedCoordinate}
             onOpenGarage={() => setIsGarageOpen(true)}
             onFileLoaded={handleFileLoaded}
-            onLoadSample={handleLoadSample}
+            onLoadSample={() => { void handleLoadSample(); }}
             onCloseTrack={handleCloseTrack}
             onOpenEditName={() => setIsRideNameEditorOpen(true)}
             onOpenAddStop={() => handleOpenAddStop()}
@@ -1597,8 +1624,7 @@ export default function App() {
         onToggleTheme={toggleTheme}
         onStartupScreenChanged={screen => {
           const label = screen === 'dashboard' ? 'Home' : screen === 'cockpit' ? 'Ride Cockpit' : 'Live Map';
-          setSessionNotice(`Default startup screen saved as ${label} (applies on next launch).`);
-          setTimeout(() => setSessionNotice(null), 3500);
+          showSessionNotice(`Default startup screen saved as ${label} (applies on next launch).`, 3500);
         }}
         onRouteGeneratedFromGoogleMaps={handleRouteGeneratedFromGoogleMaps}
       />

@@ -48,7 +48,10 @@ export const TelemetryCharts: React.FC<TelemetryChartsProps> = ({
   const maxSpeed = Math.max(analysis.maxSpeedKmh, 50);
   const rawMinElev = analysis.elevMinM !== null ? analysis.elevMinM : 0;
   const rawMaxElev = analysis.elevMaxM !== null ? analysis.elevMaxM : 500;
-  const minElev = Math.max(0, Math.floor((rawMinElev - 20) / 25) * 25);
+  const minElev =
+    rawMinElev < 0
+      ? Math.floor((rawMinElev - 20) / 25) * 25
+      : Math.max(0, Math.floor((rawMinElev - 20) / 25) * 25);
   const maxElev = Math.ceil((rawMaxElev + 25) / 25) * 25;
   const elevRange = Math.max(maxElev - minElev, 40);
 
@@ -121,7 +124,7 @@ export const TelemetryCharts: React.FC<TelemetryChartsProps> = ({
     if (!targetSvg) return;
     const rect = targetSvg.getBoundingClientRect();
     const touchX = clientX - rect.left;
-    const normalizedX = (touchX / rect.width) * svgWidth;
+    const normalizedX = (touchX / Math.max(1, rect.width)) * svgWidth;
     const relativeX = Math.max(0, Math.min(graphWidth, normalizedX - padding.left));
     const targetDist = (relativeX / graphWidth) * totalDist;
 

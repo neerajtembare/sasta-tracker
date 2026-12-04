@@ -164,8 +164,9 @@ export function getRiderProfile(): RiderProfileData {
 
     if (typeof localStorage !== 'undefined') {
       const savedOdo = localStorage.getItem(STORAGE_KEY_INITIAL_ODO);
-      if (savedOdo && !isNaN(Number(savedOdo))) {
-        initialOdoKm = Math.max(0, Number(savedOdo));
+      const parsedOdo = savedOdo !== null ? Number(savedOdo) : NaN;
+      if (Number.isFinite(parsedOdo)) {
+        initialOdoKm = Math.max(0, parsedOdo);
       }
 
       const savedStartup = localStorage.getItem(STORAGE_KEY_STARTUP);
@@ -194,13 +195,15 @@ export function getRiderProfile(): RiderProfileData {
       }
 
       const savedMileage = localStorage.getItem(STORAGE_KEY_MILEAGE);
-      if (savedMileage && Number(savedMileage) > 0) {
-        fuelMileageKmpl = Number(savedMileage);
+      const parsedMileage = savedMileage !== null ? Number(savedMileage) : NaN;
+      if (Number.isFinite(parsedMileage) && parsedMileage > 0) {
+        fuelMileageKmpl = parsedMileage;
       }
 
       const savedFuelPrice = localStorage.getItem(STORAGE_KEY_FUEL_PRICE);
-      if (savedFuelPrice && Number(savedFuelPrice) > 0) {
-        fuelPricePerLiter = Number(savedFuelPrice);
+      const parsedFuelPrice = savedFuelPrice !== null ? Number(savedFuelPrice) : NaN;
+      if (Number.isFinite(parsedFuelPrice) && parsedFuelPrice > 0) {
+        fuelPricePerLiter = parsedFuelPrice;
       }
 
       const savedCurrency = localStorage.getItem(STORAGE_KEY_CURRENCY);
@@ -244,7 +247,7 @@ export function saveRiderProfile(updates: Partial<RiderProfileData>): RiderProfi
     }
 
     if (typeof localStorage !== 'undefined') {
-      if (updates.initialOdoKm !== undefined) {
+      if (updates.initialOdoKm !== undefined && Number.isFinite(updates.initialOdoKm)) {
         localStorage.setItem(STORAGE_KEY_INITIAL_ODO, String(Math.max(0, updates.initialOdoKm)));
       }
 
@@ -276,11 +279,11 @@ export function saveRiderProfile(updates: Partial<RiderProfileData>): RiderProfi
         });
       }
 
-      if (updates.fuelMileageKmpl !== undefined && updates.fuelMileageKmpl > 0) {
+      if (updates.fuelMileageKmpl !== undefined && Number.isFinite(updates.fuelMileageKmpl) && updates.fuelMileageKmpl > 0) {
         localStorage.setItem(STORAGE_KEY_MILEAGE, String(updates.fuelMileageKmpl));
       }
 
-      if (updates.fuelPricePerLiter !== undefined && updates.fuelPricePerLiter > 0) {
+      if (updates.fuelPricePerLiter !== undefined && Number.isFinite(updates.fuelPricePerLiter) && updates.fuelPricePerLiter > 0) {
         localStorage.setItem(STORAGE_KEY_FUEL_PRICE, String(updates.fuelPricePerLiter));
       }
 

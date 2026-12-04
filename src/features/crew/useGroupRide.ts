@@ -18,7 +18,7 @@ import {
   SquadCryptoContext,
 } from './crewCrypto';
 import { resetConvoyWatchdog } from './convoyWatchdog';
-import { playVoiceBlastAudio } from '../../platform/voiceBlast';
+import { playVoiceBlastAudio, isValidVoiceBlastPayload } from '../../platform/voiceBlast';
 import { RiderCallout, CalloutPreset, playCalloutAlert } from '../../platform/callouts';
 import { speakAlert } from '../../platform/tts';
 import { addNativeNetworkListener, getNativeNetworkState } from '../../platform/nativeKeepAlive';
@@ -147,9 +147,6 @@ const STORAGE_KEYS = {
   VOICE_BLAST_MUTED: 'throttlelog_voice_blast_muted',
 };
 
-const MAX_VOICE_BLAST_B64_CHARS = 140_000;
-const VOICE_BLAST_ALLOWED_MIMES = /^audio\/(?:webm|mp4|aac|ogg|wav)(?:\s*;\s*codecs=[a-z0-9.,_-]+)?$/i;
-const VOICE_BLAST_BASE64_RE = /^[A-Za-z0-9+/=]+$/;
 const VOICE_BLAST_SENDER_COOLDOWN_MS = 4000;
 const VOICE_BLAST_GLOBAL_COOLDOWN_MS = 1500;
 
@@ -322,7 +319,7 @@ export function useGroupRide() {
   const [activeCallout, setActiveCallout] = useState<RiderCallout | null>(null);
   const calloutTimeoutRef = useRef<any>(null);
   const [isConvoyRegrouped, setIsConvoyRegrouped] = useState<boolean>(false);
-  const wasSeparatedRef = useRef<boolean>(true);
+  const wasSeparatedRef = useRef<boolean>(false);
   const lastRegroupNotificationTimeRef = useRef<number>(0);
 
   // 4. Squad Leader Designation (scoped per room)
@@ -624,10 +621,7 @@ export function useGroupRide() {
         blast.riderId.length > 0 &&
         blast.riderId !== currentMyId &&
         typeof blast.audioBase64 === 'string' &&
-        blast.audioBase64.length > 0 &&
-        blast.audioBase64.length <= MAX_VOICE_BLAST_B64_CHARS &&
-        VOICE_BLAST_BASE64_RE.test(blast.audioBase64) &&
-        VOICE_BLAST_ALLOWED_MIMES.test(mime);
+        isValidVoiceBlastPayload(blast.audioBase64, mime);
 
       if (validPayload) {
         const lastFromSender = lastVoiceBlastBySenderRef.current.get(blast.riderId) || 0;
@@ -717,6 +711,32 @@ export function useGroupRide() {
       postCrewNotification(`👑 ${newLeaderName} is now the Ride Lead!`, 'info');
     }
   }, [postCrewNotification, commitMembers]);
+
+  const buildSelfPresenceMessage = useCallback((
+    now: number,
+    explicitLoc?: { lat: number; lon: number; speedKmh: number; bearing: number | null; leanAngle?: number }
+  ) => {
+    const loc = explicitLoc ?? myLocationRef.current;
+    const payload: any = {
+      riderId: profileRef.current.id,
+      name: profileRef.current.name,
+      color: profileRef.current.color,
+      bikeModel: profileRef.current.bikeModel,
+      leaderId: leaderIdRef.current || undefined,
+      timestamp: now,
+      status: 'stopped',
+      batteryPct: batteryPctRef.current,
+      isCharging: isChargingRef.current,
+    };
+    if (loc) {
+      Object.assign(payload, loc);
+      payload.status = (loc.speedKmh || 0) < 2.5 ? 'stopped' : 'riding';
+    }
+    return {
+      type: loc ? 'LOCATION' : 'HEARTBEAT',
+      payload,
+    };
+  }, []);
 
   // Broadcast payload to encrypted MQTT relay and scoped local BroadcastChannel
   const broadcastPayload = useCallback((payload: any) => {
@@ -852,25 +872,7 @@ export function useGroupRide() {
                   ? `Squad [${profile.squadName}] Encrypted • Private squad radar live`
                   : 'Crew Radar Active • Encrypted global relay live'
               );
-              const helloPayload: any = {
-                riderId: profileRef.current.id,
-                name: profileRef.current.name,
-                color: profileRef.current.color,
-                bikeModel: profileRef.current.bikeModel,
-                leaderId: leaderIdRef.current || undefined,
-                timestamp: Date.now(),
-                status: 'stopped',
-                batteryPct: batteryPctRef.current,
-                isCharging: isChargingRef.current,
-              };
-              if (myLocationRef.current) {
-                Object.assign(helloPayload, myLocationRef.current);
-                helloPayload.status = (myLocationRef.current.speedKmh || 0) < 2.5 ? 'stopped' : 'riding';
-              }
-              encryptCrewPayload(cryptoCtx.secret, cryptoCtx.roomHash, {
-                type: myLocationRef.current ? 'LOCATION' : 'HEARTBEAT',
-                payload: helloPayload,
-              })
+              encryptCrewPayload(cryptoCtx.secret, cryptoCtx.roomHash, buildSelfPresenceMessage(Date.now()))
                 .then(envelope => {
                   if (!cancelled && client && mqttClientRef.current === client) {
                     client.publish(cryptoCtx.topic, envelope, false);
@@ -949,31 +951,13 @@ export function useGroupRide() {
       if (now - lastLocationBroadcastTimeRef.current < 2300) return;
 
       lastLocationBroadcastTimeRef.current = now;
-      const payload: any = {
-        riderId: profile.id,
-        name: profile.name,
-        color: profile.color,
-        bikeModel: profile.bikeModel,
-        leaderId: leaderIdRef.current || undefined,
-        timestamp: now,
-        status: 'stopped',
-        batteryPct: batteryPctRef.current,
-        isCharging: isChargingRef.current,
-      };
-      if (myLocationRef.current) {
-        Object.assign(payload, myLocationRef.current);
-        payload.status = (myLocationRef.current.speedKmh || 0) < 2.5 ? 'stopped' : 'riding';
-      }
-      broadcastPayload({
-        type: myLocationRef.current ? 'LOCATION' : 'HEARTBEAT',
-        payload,
-      });
+      broadcastPayload(buildSelfPresenceMessage(now));
     }, 2500);
 
     return () => {
       if (heartbeatIntervalRef.current) clearInterval(heartbeatIntervalRef.current);
     };
-  }, [profile, broadcastPayload]);
+  }, [profile.isLoggedIn, broadcastPayload, buildSelfPresenceMessage]);
 
   // Age out stale / offline members every 4 seconds
   useEffect(() => {
@@ -1053,6 +1037,7 @@ export function useGroupRide() {
 
   // Public Methods
   const updateMyLocation = useCallback((lat: number, lon: number, speedKmh: number, bearing: number | null, leanAngle?: number) => {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
     myLocationRef.current = { lat, lon, speedKmh, bearing, leanAngle };
 
     const now = Date.now();
@@ -1086,26 +1071,8 @@ export function useGroupRide() {
     lastLocationBroadcastTimeRef.current = now;
 
     // Broadcast immediately upon GPS position fix
-    broadcastPayload({
-      type: 'LOCATION',
-      payload: {
-        riderId: profileRef.current.id,
-        name: profileRef.current.name,
-        color: profileRef.current.color,
-        bikeModel: profileRef.current.bikeModel,
-        leaderId: leaderIdRef.current || undefined,
-        lat,
-        lon,
-        speedKmh,
-        bearing,
-        leanAngle,
-        timestamp: Date.now(),
-        status: speedKmh < 2.5 ? 'stopped' : 'riding',
-        batteryPct: batteryPctRef.current,
-        isCharging: isChargingRef.current,
-      },
-    });
-  }, [broadcastPayload, commitMembers]);
+    broadcastPayload(buildSelfPresenceMessage(now, { lat, lon, speedKmh, bearing, leanAngle }));
+  }, [broadcastPayload, buildSelfPresenceMessage, commitMembers]);
 
   const toggleOnRadar = useCallback((enable?: boolean) => {
     const next = enable !== undefined ? enable : !isOnRadarRef.current;
@@ -1136,29 +1103,12 @@ export function useGroupRide() {
       postCrewNotification('👻 Off Radar (Ghost mode) enabled. You are hidden from friends.', 'info');
     } else {
       // Coming back on radar: send HEARTBEAT/LOCATION immediately
-      lastLocationBroadcastTimeRef.current = Date.now();
+      const now = Date.now();
+      lastLocationBroadcastTimeRef.current = now;
       postCrewNotification('🟢 Back on Crew Radar! You are visible to friends.', 'join');
-      const payload: any = {
-        riderId: profileRef.current.id,
-        name: profileRef.current.name,
-        color: profileRef.current.color,
-        bikeModel: profileRef.current.bikeModel,
-        leaderId: leaderIdRef.current || undefined,
-        timestamp: Date.now(),
-        status: 'stopped',
-        batteryPct: batteryPctRef.current,
-        isCharging: isChargingRef.current,
-      };
-      if (myLocationRef.current) {
-        Object.assign(payload, myLocationRef.current);
-        payload.status = (myLocationRef.current.speedKmh || 0) < 2.5 ? 'stopped' : 'riding';
-      }
-      broadcastPayload({
-        type: myLocationRef.current ? 'LOCATION' : 'HEARTBEAT',
-        payload,
-      });
+      broadcastPayload(buildSelfPresenceMessage(now));
     }
-  }, [broadcastPayload, postCrewNotification, gracefulOfflineAndDestroy]);
+  }, [broadcastPayload, buildSelfPresenceMessage, postCrewNotification, gracefulOfflineAndDestroy]);
 
   const broadcastActiveRoute = useCallback((route: { name?: string; distanceKm?: number; destination?: { lat: number; lon: number }; points?: Array<{ lat: number; lon: number }> } | null) => {
     if (!route) {
@@ -1338,26 +1288,11 @@ export function useGroupRide() {
 
     if (isOnRadarRef.current) {
       // Immediately broadcast updated profile so other riders see the new name & color right away
-      const payload: any = {
-        riderId: updated.id,
-        name: updated.name,
-        color: updated.color,
-        bikeModel: updated.bikeModel,
-        timestamp: Date.now(),
-        status: 'stopped',
-      };
-      if (myLocationRef.current) {
-        Object.assign(payload, myLocationRef.current);
-        payload.status = (myLocationRef.current.speedKmh || 0) < 2.5 ? 'stopped' : 'riding';
-      }
-      broadcastPayload({
-        type: myLocationRef.current ? 'LOCATION' : 'HEARTBEAT',
-        payload,
-      });
+      broadcastPayload(buildSelfPresenceMessage(Date.now()));
 
       postCrewNotification(`Callsign updated: ${cleanName}`, 'info');
     }
-  }, [broadcastPayload, postCrewNotification]);
+  }, [broadcastPayload, buildSelfPresenceMessage, postCrewNotification]);
 
   const updateRiderName = useCallback((newName: string, bikeModel?: string, color?: string) => {
     if (!newName.trim()) return;
@@ -1406,11 +1341,7 @@ export function useGroupRide() {
   const sendVoiceBlast = useCallback((audioBase64: string, durationMs: number, mimeType: string = 'audio/webm') => {
     if (!audioBase64) return;
     const cleanMime = (mimeType || 'audio/webm').trim();
-    if (
-      audioBase64.length > MAX_VOICE_BLAST_B64_CHARS ||
-      !VOICE_BLAST_BASE64_RE.test(audioBase64) ||
-      !VOICE_BLAST_ALLOWED_MIMES.test(cleanMime)
-    ) {
+    if (!isValidVoiceBlastPayload(audioBase64, cleanMime)) {
       postCrewNotification('⚠️ Voice blast exceeded 8s/100KB limit or invalid audio format.', 'alert');
       return;
     }

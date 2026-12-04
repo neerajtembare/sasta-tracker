@@ -182,7 +182,7 @@ export const AppAnalysisView: React.FC<AppAnalysisViewProps> = ({
           <div className="pt-1">
             <button
               type="button"
-              onClick={onLoadSample}
+              onClick={() => onLoadSample()}
               className={`w-full py-2.5 px-3 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer ${
                 isLight
                   ? 'bg-cyan-50 hover:bg-cyan-100 border-cyan-300 text-cyan-800'

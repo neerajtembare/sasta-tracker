@@ -81,3 +81,19 @@ export function getDirectionArrow(angle: number): { arrow: string; label: string
   if (angle >= 247.5 && angle < 292.5) return { arrow: '←', label: 'LEFT' };
   return { arrow: '↖', label: 'HALF-LEFT' };
 }
+
+/**
+ * Counter-rotates upright badges inside a rotated map container while preserving X centering.
+ */
+export function applyUprightCounterRotation(root: ParentNode | null, counterRotationDeg: number): void {
+  if (!root) return;
+  const elements = root.querySelectorAll<HTMLElement>('.upright-counter-rotate');
+  elements.forEach(el => {
+    if (el.dataset.translateX === 'center' || el.style.transform.includes('translateX(-50%)')) {
+      el.dataset.translateX = 'center';
+      el.style.transform = `translateX(-50%) rotate(${counterRotationDeg}deg)`;
+    } else {
+      el.style.transform = `rotate(${counterRotationDeg}deg)`;
+    }
+  });
+}

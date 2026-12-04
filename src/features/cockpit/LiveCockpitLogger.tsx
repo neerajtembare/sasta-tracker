@@ -105,6 +105,7 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
   const [showFinishModal, setShowFinishModal] = useState(false);
   const [isConfirmSosOpen, setIsConfirmSosOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [isCleanHud, setIsCleanHud] = useState<boolean>(() => {
     return readMigratedStorageKey('throttlelog_clean_hud', 'sasta_clean_hud') === 'true';
@@ -121,9 +122,23 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
   const [isNightDimmer, setIsNightDimmer] = useState<boolean>(getNightDimmerPref);
 
   const showToast = (msg: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null;
+      setToastMessage(null);
+    }, 3500);
   };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   // Keyboard shortcut listener to close open modals on Escape
   useEffect(() => {
@@ -139,11 +154,9 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
 
   const toggleCleanHud = () => {
     triggerHaptic(40);
-    setIsCleanHud(prev => {
-      const next = !prev;
-      writeMigratedStorageKey({ key: 'throttlelog_clean_hud', value: String(next), legacyKey: 'sasta_clean_hud' });
-      return next;
-    });
+    const next = !isCleanHud;
+    setIsCleanHud(next);
+    writeMigratedStorageKey({ key: 'throttlelog_clean_hud', value: String(next), legacyKey: 'sasta_clean_hud' });
   };
 
   useEffect(() => {
@@ -200,6 +213,15 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
     );
     downloadFile(gpxString, `ThrottleLog_Recovered_${Date.now()}.gpx`);
     showToast('Recovered GPX backup downloaded.');
+  };
+
+  const handleMarkWaypoint = (label: string, successMessage: string) => {
+    triggerHaptic(50);
+    if (controls.markWaypoint(label)) {
+      showToast(successMessage);
+    } else {
+      showToast('Waiting for GPS fix before marking waypoint');
+    }
   };
 
   const handleFinishAndSave = (downloadAlso: boolean = false) => {
@@ -458,12 +480,10 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
               type="button"
               onClick={() => {
                 triggerHaptic(20);
-                setIsNightDimmer(prev => {
-                  const next = !prev;
-                  setNightDimmerPref(next);
-                  window.dispatchEvent(new CustomEvent('throttlelog-hud-prefs'));
-                  return next;
-                });
+                const next = !isNightDimmer;
+                setIsNightDimmer(next);
+                setNightDimmerPref(next);
+                window.dispatchEvent(new CustomEvent('throttlelog-hud-prefs'));
               }}
               aria-label={isNightDimmer ? 'Disable Night Dimmer' : 'Enable Night Dimmer'}
               title={isNightDimmer ? 'Turn off Night HUD Dimmer' : 'Dim cockpit glare for night riding'}
@@ -721,41 +741,25 @@ export const LiveCockpitLogger: React.FC<LiveCockpitLoggerProps> = ({
                 {showWaypoints && (
                   <div className="grid grid-cols-4 gap-1.5 animate-in fade-in duration-150">
                     <button
-                      onClick={() => {
-                        triggerHaptic(50);
-                        controls.markWaypoint('Rest Break');
-                        showToast('Rest waypoint marked');
-                      }}
+                      onClick={() => handleMarkWaypoint('Rest Break', 'Rest waypoint marked')}
                       className={`bg-amber-500/10 hover:bg-amber-500 hover:text-black ${isLight ? 'text-amber-700' : 'text-amber-400'} border border-amber-500/30 rounded-lg font-sans font-bold flex items-center justify-center gap-1 transition-all cursor-pointer p-1.5 text-[10px]`}
                     >
                       <Coffee className="w-3 h-3" /> Rest
                     </button>
                     <button
-                      onClick={() => {
-                        triggerHaptic(50);
-                        controls.markWaypoint('Fuel');
-                        showToast('Fuel stop marked');
-                      }}
+                      onClick={() => handleMarkWaypoint('Fuel', 'Fuel stop marked')}
                       className={`bg-sky-500/10 hover:bg-sky-500 hover:text-black ${isLight ? 'text-sky-700' : 'text-sky-400'} border border-sky-500/30 rounded-lg font-sans font-bold flex items-center justify-center gap-1 transition-all cursor-pointer p-1.5 text-[10px]`}
                     >
                       <Fuel className="w-3 h-3" /> Fuel
                     </button>
                     <button
-                      onClick={() => {
-                        triggerHaptic(50);
-                        controls.markWaypoint('Photo');
-                        showToast('Photo point marked');
-                      }}
+                      onClick={() => handleMarkWaypoint('Photo', 'Photo point marked')}
                       className={`bg-emerald-500/10 hover:bg-emerald-500 hover:text-black ${isLight ? 'text-emerald-700' : 'text-emerald-400'} border border-emerald-500/30 rounded-lg font-sans font-bold flex items-center justify-center gap-1 transition-all cursor-pointer p-1.5 text-[10px]`}
                     >
                       <Camera className="w-3 h-3" /> Photo
                     </button>
                     <button
-                      onClick={() => {
-                        triggerHaptic(50);
-                        controls.markWaypoint('Food');
-                        showToast('Food stop marked');
-                      }}
+                      onClick={() => handleMarkWaypoint('Food', 'Food stop marked')}
                       className={`bg-rose-500/10 hover:bg-rose-500 hover:text-white ${isLight ? 'text-rose-700' : 'text-rose-400'} border border-rose-500/30 rounded-lg font-sans font-bold flex items-center justify-center gap-1 transition-all cursor-pointer p-1.5 text-[10px]`}
                     >
                       <Utensils className="w-3 h-3" /> Food

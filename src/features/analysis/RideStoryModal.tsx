@@ -153,7 +153,7 @@ export const RideStoryModal: React.FC<RideStoryModalProps> = ({
     if (currentLine) titleLines.push(currentLine);
     if (titleLines.length > 2) {
       titleLines.length = 2;
-      titleLines[1] = titleLines[1].slice(0, -3) + '...';
+      titleLines[1] = titleLines[1].length > 3 ? `${titleLines[1].slice(0, -3)}...` : `${titleLines[1]}...`;
     }
 
     const titleStartY = 175;

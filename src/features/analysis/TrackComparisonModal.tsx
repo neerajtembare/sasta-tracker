@@ -186,6 +186,10 @@ export const TrackComparisonModal: React.FC<TrackComparisonModalProps> = ({
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
       }
+      polyline1Ref.current = null;
+      polyline2Ref.current = null;
+      marker1Ref.current = null;
+      marker2Ref.current = null;
     };
   }, [isOpen, isLight]);
 

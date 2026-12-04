@@ -129,18 +129,38 @@ export function restoreVaultPayload(
 
     if (parsed.profile && typeof parsed.profile === 'object' && (options.forceProfileOverwrite || isFreshProfile)) {
       const p = parsed.profile as Partial<RiderProfileData>;
+      const validStartup =
+        p.defaultStartupScreen === 'dashboard' || p.defaultStartupScreen === 'cockpit' || p.defaultStartupScreen === 'map'
+          ? p.defaultStartupScreen
+          : currentProfile.defaultStartupScreen;
+      const validMount =
+        p.defaultMountMode === 'handlebar' || p.defaultMountMode === 'pocket'
+          ? p.defaultMountMode
+          : currentProfile.defaultMountMode;
+      const validOrient =
+        p.mountOrientation === 'auto' || p.mountOrientation === 'portrait' || p.mountOrientation === 'landscape'
+          ? p.mountOrientation
+          : currentProfile.mountOrientation;
+      const validLayer =
+        p.defaultMapLayer === 'dark' || p.defaultMapLayer === 'streets' || p.defaultMapLayer === 'satellite' || p.defaultMapLayer === 'sunlight'
+          ? p.defaultMapLayer
+          : currentProfile.defaultMapLayer;
+      const validMapOrient =
+        p.defaultMapOrientation === 'course' || p.defaultMapOrientation === 'north'
+          ? p.defaultMapOrientation
+          : currentProfile.defaultMapOrientation;
       saveRiderProfile({
         callsign: typeof p.callsign === 'string' && p.callsign.trim() ? p.callsign.trim() : currentProfile.callsign,
         bikeModel: typeof p.bikeModel === 'string' && p.bikeModel.trim() ? p.bikeModel.trim() : currentProfile.bikeModel,
         color: typeof p.color === 'string' && p.color.trim() ? p.color.trim() : currentProfile.color,
-        initialOdoKm: typeof p.initialOdoKm === 'number' ? p.initialOdoKm : currentProfile.initialOdoKm,
-        defaultStartupScreen: p.defaultStartupScreen || currentProfile.defaultStartupScreen,
-        defaultMountMode: p.defaultMountMode || currentProfile.defaultMountMode,
-        mountOrientation: p.mountOrientation || currentProfile.mountOrientation,
-        defaultMapLayer: p.defaultMapLayer || currentProfile.defaultMapLayer,
-        defaultMapOrientation: p.defaultMapOrientation || currentProfile.defaultMapOrientation,
-        fuelMileageKmpl: typeof p.fuelMileageKmpl === 'number' ? p.fuelMileageKmpl : currentProfile.fuelMileageKmpl,
-        fuelPricePerLiter: typeof p.fuelPricePerLiter === 'number' ? p.fuelPricePerLiter : currentProfile.fuelPricePerLiter,
+        initialOdoKm: typeof p.initialOdoKm === 'number' && Number.isFinite(p.initialOdoKm) ? p.initialOdoKm : currentProfile.initialOdoKm,
+        defaultStartupScreen: validStartup,
+        defaultMountMode: validMount,
+        mountOrientation: validOrient,
+        defaultMapLayer: validLayer,
+        defaultMapOrientation: validMapOrient,
+        fuelMileageKmpl: typeof p.fuelMileageKmpl === 'number' && Number.isFinite(p.fuelMileageKmpl) ? p.fuelMileageKmpl : currentProfile.fuelMileageKmpl,
+        fuelPricePerLiter: typeof p.fuelPricePerLiter === 'number' && Number.isFinite(p.fuelPricePerLiter) ? p.fuelPricePerLiter : currentProfile.fuelPricePerLiter,
         currencySymbol: typeof p.currencySymbol === 'string' ? p.currencySymbol : currentProfile.currencySymbol,
       });
       restoredProfile = true;

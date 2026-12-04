@@ -255,9 +255,13 @@ export function getGarageRides(): SavedRide[] {
   try {
     let raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      raw = localStorage.getItem(LEGACY_SASTA_STORAGE_KEY) || localStorage.getItem(OLD_STORAGE_KEY);
-      if (raw) {
-        localStorage.setItem(STORAGE_KEY, raw);
+      const legacyRaw = localStorage.getItem(LEGACY_SASTA_STORAGE_KEY) || localStorage.getItem(OLD_STORAGE_KEY);
+      if (legacyRaw) {
+        const parsedLegacy = JSON.parse(legacyRaw);
+        if (Array.isArray(parsedLegacy)) {
+          localStorage.setItem(STORAGE_KEY, legacyRaw);
+          raw = legacyRaw;
+        }
       }
     }
     if (!raw) {
@@ -416,25 +420,33 @@ export function importGarageBackup(importedRides: any[]): SavedRide[] {
   const current = getGarageRides();
   const currentMap = new Map<string, SavedRide>(current.map(r => [r.id, r]));
 
+  const parseOptionalFinite = (val: unknown): number | undefined => {
+    if (val === undefined || val === null || val === '') return undefined;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : undefined;
+  };
+
   let countAdded = 0;
   for (const r of importedRides) {
     if (!r || typeof r !== 'object' || !r.name || !r.gpxContent) continue;
-    const safeId = r.id || generateSafeId();
-    const rideCreated = r.createdAt && !isNaN(Number(r.createdAt))
-      ? Number(r.createdAt)
-      : (r.date ? Date.parse(r.date) || Date.now() : Date.now());
+    const safeId = r.id ? String(r.id) : generateSafeId();
+    const rawCreated = parseOptionalFinite(r.createdAt);
+    const parsedDate = r.date ? Date.parse(r.date) : NaN;
+    const rideCreated = rawCreated ?? (Number.isFinite(parsedDate) ? parsedDate : Date.now());
+    const distNum = parseOptionalFinite(r.distanceKm) ?? 0;
+    const maxSpdNum = parseOptionalFinite(r.maxSpeedKmh) ?? 0;
     const normalizedRide: SavedRide = {
       id: safeId,
       name: String(r.name),
       date: r.date ? String(r.date) : new Date().toLocaleDateString(),
       createdAt: rideCreated,
       gpxContent: String(r.gpxContent),
-      distanceKm: Number(r.distanceKm) || 0,
-      maxSpeedKmh: Number(r.maxSpeedKmh) || 0,
-      durationSeconds: r.durationSeconds !== undefined ? Number(r.durationSeconds) : undefined,
-      avgSpeedKmh: r.avgSpeedKmh !== undefined ? Number(r.avgSpeedKmh) : undefined,
-      movingTimeSeconds: r.movingTimeSeconds !== undefined ? Number(r.movingTimeSeconds) : undefined,
-      elevGainM: r.elevGainM !== undefined ? Number(r.elevGainM) : undefined,
+      distanceKm: distNum,
+      maxSpeedKmh: maxSpdNum,
+      durationSeconds: parseOptionalFinite(r.durationSeconds),
+      avgSpeedKmh: parseOptionalFinite(r.avgSpeedKmh),
+      movingTimeSeconds: parseOptionalFinite(r.movingTimeSeconds),
+      elevGainM: parseOptionalFinite(r.elevGainM),
       rideType: r.rideType === 'crew' || r.rideType === 'solo' ? r.rideType : undefined,
       mountMode: r.mountMode === 'handlebar' || r.mountMode === 'pocket' ? r.mountMode : undefined,
     };
@@ -597,6 +609,11 @@ export function verifyGaragePin(enteredPin: string): boolean {
         isSessionUnlocked = true;
         return true;
       }
+      return false;
+    }
+
+    if (storedHash) {
+      // Fail closed if a PIN key exists in an unrecognized/corrupted format
       return false;
     }
 

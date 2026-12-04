@@ -319,17 +319,8 @@ export class SimpleMqttClient {
     return encodeMqttRemainingLength(length);
   }
 
-  private handleSocketFailure(socket: WebSocket, statusMessage: string): void {
-    if (this.ws !== socket) return;
-    this.ws = null;
-    this.rxBuffer = new Uint8Array(0);
-    this.stopPing();
-    clearTimeout(this.connackTimeout);
-    try {
-      socket.close();
-    } catch {}
+  private scheduleReconnect(statusMessage: string): void {
     if (this.isDestroyed) return;
-
     if (!this.isNetworkAvailable) {
       this.onStatusChange('disconnected', 'No validated signal — waiting to reconnect...');
       return;
@@ -351,6 +342,18 @@ export class SimpleMqttClient {
     this.reconnectTimeout = setTimeout(() => {
       this.connect();
     }, delay);
+  }
+
+  private handleSocketFailure(socket: WebSocket, statusMessage: string): void {
+    if (this.ws !== socket) return;
+    this.ws = null;
+    this.rxBuffer = new Uint8Array(0);
+    this.stopPing();
+    clearTimeout(this.connackTimeout);
+    try {
+      socket.close();
+    } catch {}
+    this.scheduleReconnect(statusMessage);
   }
 
   public connect(): void {
@@ -480,7 +483,9 @@ export class SimpleMqttClient {
         this.handleSocketFailure(socket, 'Radar relay reconnecting...');
       };
     } catch {
-      this.onStatusChange('error', 'Unable to initialize radar socket');
+      this.ws = null;
+      clearTimeout(this.connackTimeout);
+      this.scheduleReconnect('Unable to initialize radar socket - retrying...');
     }
   }
 
@@ -516,6 +521,23 @@ export class SimpleMqttClient {
 
   public unsubscribe(topic: string): void {
     this.subscribedTopics.delete(topic);
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const packetId = this.allocatePacketId();
+    const topicBytes = this.encoder.encode(topic);
+    const body = new Uint8Array([
+      (packetId >> 8) & 0xff,
+      packetId & 0xff,
+      (topicBytes.length >> 8) & 0xff,
+      topicBytes.length & 0xff,
+      ...topicBytes,
+    ]);
+    const header = new Uint8Array([0xa2, ...this.encodeRemainingLength(body.length)]);
+    const packet = new Uint8Array(header.length + body.length);
+    packet.set(header, 0);
+    packet.set(body, header.length);
+    try {
+      this.ws.send(packet);
+    } catch {}
   }
 
   public publish(topic: string, payload: any, isCritical?: boolean): void {
@@ -560,24 +582,27 @@ export class SimpleMqttClient {
   private startPing(): void {
     this.stopPing();
     this.isAwaitingPong = false;
+    this.lastPingSent = 0;
     this.pingInterval = setInterval(() => {
       const now = Date.now();
 
       // Check if previous ping timed out (zombie socket in mountain dead zone)
-      if (this.isAwaitingPong && (now - this.lastPingSent) >= 8000 && this.ws) {
-        console.warn('MQTT ping watchdog timeout (8s) - reconnecting');
-        this.handleSocketFailure(this.ws, 'Radar relay heartbeat timeout - reconnecting...');
+      if (this.isAwaitingPong) {
+        if ((now - this.lastPingSent) >= 8000 && this.ws) {
+          console.warn('MQTT ping watchdog timeout (8s) - reconnecting');
+          this.handleSocketFailure(this.ws, 'Radar relay heartbeat timeout - reconnecting...');
+        }
         return;
       }
 
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN && (now - this.lastPingSent) >= 6000) {
         this.lastPingSent = now;
         this.isAwaitingPong = true;
         try {
           this.ws.send(new Uint8Array([0xc0, 0x00]));
         } catch {}
       }
-    }, 6000);
+    }, 4000);
   }
 
   private stopPing(): void {

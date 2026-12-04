@@ -4,7 +4,7 @@ import { RideAnalysis, AppTheme, TrackPoint } from '../../shared/types';
 import { parseGPX } from '../routes/gpxParser';
 import { getGarageRides } from '../garage/storage';
 import { formatDurationSummary, escapeHtml } from '../../shared/units';
-import { applyBaseMapTileLayer } from '../../platform/mapTiles';
+import { applyBaseMapTileLayer, createSafeCanvasRenderer, safeDestroyLeafletMap } from '../../platform/mapTiles';
 import {
   SAMPLE_GPX_DATA,
   SAMPLE_GPX_NAME
@@ -172,6 +172,8 @@ export const TrackComparisonModal: React.FC<TrackComparisonModalProps> = ({
       const map = L.map(mapContainerRef.current, {
         zoomControl: true,
         attributionControl: false,
+        preferCanvas: true,
+        renderer: createSafeCanvasRenderer(),
       }).setView([18.5204, 73.8567], 12);
 
       applyBaseMapTileLayer(map, isLight ? 'osm' : 'dark');
@@ -180,10 +182,7 @@ export const TrackComparisonModal: React.FC<TrackComparisonModalProps> = ({
 
     return () => {
       if (mapInstanceRef.current) {
-        try {
-          mapInstanceRef.current.stop();
-        } catch {}
-        mapInstanceRef.current.remove();
+        safeDestroyLeafletMap(mapInstanceRef.current);
         mapInstanceRef.current = null;
       }
       polyline1Ref.current = null;

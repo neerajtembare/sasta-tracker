@@ -5,7 +5,7 @@ import { haversineDistance } from '../routes/gpxParser';
 import { GroupMemberInfo } from '../crew/useGroupRide';
 import { formatSafeTime, getSafeElapsedSeconds, escapeHtml, sanitizeHexColor, sanitizeCssIdentifier } from '../../shared/units';
 import { getRiderProfile } from '../garage/riderProfile';
-import { applyBaseMapTileLayer, createSafeCanvasRenderer } from '../../platform/mapTiles';
+import { applyBaseMapTileLayer, createSafeCanvasRenderer, safeDestroyLeafletMap } from '../../platform/mapTiles';
 import {
   PIN_BADGE_SVG,
   TURNAROUND_SVG,
@@ -785,12 +785,7 @@ export const MapViewer: React.FC<MapViewerProps> = ({
   useEffect(() => {
     return () => {
       if (mapInstanceRef.current) {
-        try {
-          mapInstanceRef.current.stop();
-        } catch { }
-        try {
-          mapInstanceRef.current.remove();
-        } catch { }
+        safeDestroyLeafletMap(mapInstanceRef.current);
         mapInstanceRef.current = null;
       }
       if (mapContainerRef.current && (mapContainerRef.current as any)._leaflet_id) {

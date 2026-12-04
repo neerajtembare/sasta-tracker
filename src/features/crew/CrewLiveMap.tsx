@@ -4,7 +4,7 @@ import { GroupMemberInfo, SosAlert, CrewNotification } from './useGroupRide';
 import { CalloutPreset } from '../../platform/callouts';
 import { AppTheme, RideAnalysis } from '../../shared/types';
 import { haversineDistance, calculateForwardBearing } from '../routes/gpxParser';
-import { applyBaseMapTileLayer, createSafeCanvasRenderer } from '../../platform/mapTiles';
+import { applyBaseMapTileLayer, createSafeCanvasRenderer, safeDestroyLeafletMap } from '../../platform/mapTiles';
 import {
   readMigratedStorageKey,
   writeMigratedStorageKey,
@@ -476,12 +476,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       orientTimers.forEach(t => clearTimeout(t));
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleOrientation);
-      try {
-        map.stop();
-      } catch { }
-      try {
-        map.remove();
-      } catch { }
+      safeDestroyLeafletMap(map);
       mapInstanceRef.current = null;
     };
   }, []);

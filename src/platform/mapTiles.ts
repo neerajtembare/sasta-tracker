@@ -95,3 +95,48 @@ const SafeCanvas = L.Canvas.extend({
 export function createSafeCanvasRenderer(options?: L.RendererOptions): L.Canvas {
   return new (SafeCanvas as any)(options);
 }
+
+// Guard Leaflet 1.9's unstored 250ms _onZoomTransitionEnd timeout / rAF zoom callbacks
+// against firing after map.remove() deletes _mapPane on fast modal/tab unmounts.
+const mapProto = (L as any)?.Map?.prototype;
+if (mapProto && !mapProto.__throttlelogZoomPatchApplied) {
+  mapProto.__throttlelogZoomPatchApplied = true;
+  const origAnimateZoom = mapProto._animateZoom;
+  const origOnZoomTransitionEnd = mapProto._onZoomTransitionEnd;
+
+  mapProto._animateZoom = function (this: any, ...args: any[]) {
+    if (!this._mapPane || !this._container) {
+      this._animatingZoom = false;
+      return this;
+    }
+    return origAnimateZoom.apply(this, args);
+  };
+
+  mapProto._onZoomTransitionEnd = function (this: any, ...args: any[]) {
+    if (!this._animatingZoom) return;
+    if (!this._mapPane || !this._container) {
+      this._animatingZoom = false;
+      this._tempFireZoomEvent = false;
+      return;
+    }
+    return origOnZoomTransitionEnd.apply(this, args);
+  };
+}
+
+/**
+ * Safely tears down a Leaflet Map instance even if a 250ms CSS zoom transition
+ * or rAF animation callback is still queued (prevents late `_leaflet_pos` TypeErrors).
+ */
+export function safeDestroyLeafletMap(map: L.Map | null | undefined): void {
+  if (!map) return;
+  const anyMap = map as any;
+  anyMap._animatingZoom = false;
+  anyMap._zoomAnimated = false;
+  try {
+    map.stop();
+  } catch {}
+  try {
+    map.remove();
+  } catch {}
+  anyMap._animatingZoom = false;
+}

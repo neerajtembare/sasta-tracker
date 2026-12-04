@@ -29,6 +29,13 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
+import com.google.android.gms.common.ConnectionResult;
+import com.google.android.gms.common.GoogleApiAvailability;
+import com.google.android.gms.location.FusedLocationProviderClient;
+import com.google.android.gms.location.LocationRequest;
+import com.google.android.gms.location.LocationResult;
+import com.google.android.gms.location.LocationServices;
+import com.google.android.gms.location.Priority;
 
 /**
  * Native Android Foreground Service for ThrottleLog.
@@ -45,6 +52,9 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
 
     private PowerManager.WakeLock wakeLock;
     private LocationManager locationManager;
+    private FusedLocationProviderClient fusedLocationClient;
+    private com.google.android.gms.location.LocationCallback fusedLocationCallback;
+    private volatile boolean isUsingFusedLocation = false;
     private NotificationManager notificationManager;
     private SensorManager sensorManager;
     private Sensor accelerometer;
@@ -232,17 +242,82 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
     private void startNativeLocationUpdates() {
         if (isListening) return;
         try {
-            locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
-            if (locationManager == null) return;
-
             boolean hasFine = ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
             boolean hasCoarse = ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
             if (!hasFine && !hasCoarse) return;
 
-            Looper targetLooper = gpsLooper != null ? gpsLooper : Looper.getMainLooper();
+            final Looper targetLooper = gpsLooper != null ? gpsLooper : Looper.getMainLooper();
+
+            boolean gmsAvailable = false;
+            try {
+                gmsAvailable = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(this) == ConnectionResult.SUCCESS;
+            } catch (Exception ignored) {}
+
+            if (gmsAvailable) {
+                try {
+                    if (fusedLocationClient == null) {
+                        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this);
+                    }
+                    int priority = hasFine ? Priority.PRIORITY_HIGH_ACCURACY : Priority.PRIORITY_BALANCED_POWER_ACCURACY;
+                    LocationRequest request = new LocationRequest.Builder(priority, 1000L)
+                        .setMinUpdateIntervalMillis(500L)
+                        .setMaxUpdateDelayMillis(1200L)
+                        .setMinUpdateDistanceMeters(0f)
+                        .setWaitForAccurateLocation(false)
+                        .build();
+
+                    fusedLocationCallback = new com.google.android.gms.location.LocationCallback() {
+                        @Override
+                        public void onLocationResult(@NonNull LocationResult result) {
+                            for (Location loc : result.getLocations()) {
+                                if (loc != null) {
+                                    onLocationChanged(loc);
+                                }
+                            }
+                        }
+                    };
+
+                    final com.google.android.gms.location.LocationCallback registeredCb = fusedLocationCallback;
+                    isUsingFusedLocation = true;
+                    isListening = true;
+                    fusedLocationClient.requestLocationUpdates(request, registeredCb, targetLooper)
+                        .addOnFailureListener(e -> {
+                            android.util.Log.w("ThrottleLogService", "FusedLocation request failed, falling back to LocationManager: " + e.getMessage());
+                            isUsingFusedLocation = false;
+                            isListening = false;
+                            if (runningInstance == ThrottleLogKeepAliveService.this && fusedLocationCallback == registeredCb) {
+                                fusedLocationCallback = null;
+                                startLegacyLocationManagerUpdates(targetLooper, hasFine, hasCoarse);
+                            }
+                        });
+                } catch (Exception e) {
+                    android.util.Log.w("ThrottleLogService", "FusedLocation init error, falling back to LocationManager: " + e.getMessage());
+                    isUsingFusedLocation = false;
+                    isListening = false;
+                    startLegacyLocationManagerUpdates(targetLooper, hasFine, hasCoarse);
+                }
+            } else {
+                startLegacyLocationManagerUpdates(targetLooper, hasFine, hasCoarse);
+            }
+
+            if (isListening && !heartbeatRunning) {
+                heartbeatRunning = true;
+                mainHandler.postDelayed(gpsHeartbeatRunnable, GPS_HEARTBEAT_INTERVAL_MS);
+            }
+        } catch (Exception e) {
+            android.util.Log.w("ThrottleLogService", "Could not start native GPS listener: " + e.getMessage());
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void startLegacyLocationManagerUpdates(Looper targetLooper, boolean hasFine, boolean hasCoarse) {
+        if (isListening) return;
+        if (!hasFine && !hasCoarse) return;
+        try {
+            locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            if (locationManager == null) return;
 
             // 1. Hardware GNSS Satellite Provider (1000ms / 0m minDistance) on background Looper
-            // minDistance = 0f prevents stalled UI/crew fixes when paused at traffic lights or regroup stops.
             if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 locationManager.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
@@ -270,34 +345,43 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
                 mainHandler.postDelayed(gpsHeartbeatRunnable, GPS_HEARTBEAT_INTERVAL_MS);
             }
         } catch (Exception e) {
-            android.util.Log.w("ThrottleLogService", "Could not start native GPS listener: " + e.getMessage());
+            android.util.Log.w("ThrottleLogService", "Could not start legacy LocationManager updates: " + e.getMessage());
         }
     }
 
     private void stopNativeLocationUpdates() {
         heartbeatRunning = false;
         mainHandler.removeCallbacks(gpsHeartbeatRunnable);
-        if (locationManager != null && isListening) {
+        if (fusedLocationClient != null && fusedLocationCallback != null) {
+            try {
+                fusedLocationClient.removeLocationUpdates(fusedLocationCallback);
+            } catch (Exception ignored) {}
+            fusedLocationCallback = null;
+        }
+        isUsingFusedLocation = false;
+        if (locationManager != null) {
             try {
                 locationManager.removeUpdates(this);
             } catch (Exception ignored) {}
-            isListening = false;
         }
+        isListening = false;
     }
 
     @Override
     public void onLocationChanged(@NonNull Location location) {
         String provider = location.getProvider();
         boolean isGps = LocationManager.GPS_PROVIDER.equals(provider);
+        boolean isFused = "fused".equals(provider);
+        boolean hasGoodAccuracy = !location.hasAccuracy() || location.getAccuracy() <= 45.0f;
         long now = System.currentTimeMillis();
 
-        if (isGps) {
+        if (isGps || (isFused && hasGoodAccuracy)) {
             lastGpsFixTimestamp = now;
             lastGpsFixElapsedMs = SystemClock.elapsedRealtime();
             synchronized (stateLock) {
                 lastGpsHardwareFix = new Location(location);
             }
-        } else if (LocationManager.NETWORK_PROVIDER.equals(provider)) {
+        } else if (!isFused && LocationManager.NETWORK_PROVIDER.equals(provider)) {
             if (now - lastGpsFixTimestamp < 4500) {
                 return;
             }
@@ -305,8 +389,6 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
                 return;
             }
         }
-
-        boolean hasGoodAccuracy = !location.hasAccuracy() || location.getAccuracy() <= 45.0f;
         double currentTotalDist;
 
         synchronized (stateLock) {
@@ -440,12 +522,14 @@ public class ThrottleLogKeepAliveService extends Service implements LocationList
             double distKm = distMeters / 1000.0;
             float acc = location.hasAccuracy() ? location.getAccuracy() : 0f;
 
+            String providerLabel = isUsingFusedLocation ? "Fused" : "GPS";
             String dynamicText = String.format(
                 java.util.Locale.US,
-                "%d km/h • %.1f km • ±%.0fm GPS",
+                "%d km/h • %.1f km • ±%.0fm %s",
                 Math.round(speedKmh),
                 distKm,
-                acc
+                acc,
+                providerLabel
             );
 
             Notification updatedNotification = buildStatusNotification(dynamicText);

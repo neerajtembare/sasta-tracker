@@ -23,6 +23,11 @@ import {
   formatCrewSpeed,
   applyUprightCounterRotation,
 } from './crewMap/crewMapHelpers';
+import {
+  evaluateRiderMotionPosition,
+  RiderMotionState,
+  upsertRiderMotionState,
+} from './crewMap/crewMotion';
 import { CrewMapTopAlerts } from './crewMap/CrewMapTopAlerts';
 import {
   StopIntentPromptCard,
@@ -106,12 +111,16 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
   const myMarkerRef = useRef<L.Marker | null>(null);
   const accuracyCircleRef = useRef<L.Circle | null>(null);
   const prevMyPosRef = useRef<{ lat: number; lon: number; speedKmh: number; heading: number | null } | null>(null);
+  const myMotionRef = useRef<RiderMotionState | null>(null);
   const membersRef = useRef<GroupMemberInfo[]>(members);
   membersRef.current = members;
   const myLocationRef = useRef<MyLocationData | null>(myLocation);
   myLocationRef.current = myLocation;
   const lastClickedFocusIdRef = useRef<string | null>(null);
   const memberMarkersRef = useRef<Map<string, L.Marker>>(new Map());
+  const memberMotionRef = useRef<Map<string, RiderMotionState>>(new Map());
+  const animFrameRef = useRef<number | null>(null);
+  const lastAnimTickRef = useRef<number>(0);
   const memberCacheRef = useRef<Map<string, { lat: number; lon: number; name: string; speedText: string; bearing: number | null; isOnline: boolean; isStale: boolean; isStopped: boolean; isHost: boolean; color: string; isStarred?: boolean }>>(new Map());
   const sosMarkersRef = useRef<Map<string, L.Marker>>(new Map());
   const seenSosTimestampsRef = useRef<Map<string, number>>(new Map());
@@ -476,10 +485,75 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       orientTimers.forEach(t => clearTimeout(t));
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleOrientation);
+      if (animFrameRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(animFrameRef.current);
+        animFrameRef.current = null;
+      }
+      memberMotionRef.current.clear();
+      myMotionRef.current = null;
       safeDestroyLeafletMap(map);
       mapInstanceRef.current = null;
     };
   }, []);
+
+  // Schedules a throttled ~30fps animation loop only while moving/blending riders exist
+  const scheduleMotionAnimation = React.useCallback(() => {
+    if (typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') return;
+    if (animFrameRef.current !== null) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+
+    const tick = () => {
+      animFrameRef.current = null;
+      if (!mapInstanceRef.current) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+
+      const nowMs = Date.now();
+      if (nowMs - lastAnimTickRef.current < 30) {
+        animFrameRef.current = requestAnimationFrame(tick);
+        return;
+      }
+      lastAnimTickRef.current = nowMs;
+
+      let stillAnimating = false;
+
+      if (myMotionRef.current && myMarkerRef.current) {
+        const nextMy = evaluateRiderMotionPosition(myMotionRef.current, nowMs);
+        myMotionRef.current.displayLat = nextMy.lat;
+        myMotionRef.current.displayLon = nextMy.lon;
+        const myLatLng: L.LatLngTuple = [nextMy.lat, nextMy.lon];
+        myMarkerRef.current.setLatLng(myLatLng);
+        accuracyCircleRef.current?.setLatLng(myLatLng);
+        if (nextMy.isAnimating) stillAnimating = true;
+      }
+
+      memberMotionRef.current.forEach((motion, id) => {
+        const marker = memberMarkersRef.current.get(id);
+        if (!marker) return;
+        const nextPeer = evaluateRiderMotionPosition(motion, nowMs);
+        motion.displayLat = nextPeer.lat;
+        motion.displayLon = nextPeer.lon;
+        marker.setLatLng([nextPeer.lat, nextPeer.lon]);
+        if (nextPeer.isAnimating) stillAnimating = true;
+      });
+
+      if (stillAnimating) {
+        animFrameRef.current = requestAnimationFrame(tick);
+      }
+    };
+
+    animFrameRef.current = requestAnimationFrame(tick);
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibility = () => {
+      if (!document.hidden) {
+        scheduleMotionAnimation();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [scheduleMotionAnimation]);
 
   // Handle Tile Layer Changes
   useEffect(() => {
@@ -637,6 +711,7 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
         myMarkerRef.current = null;
         prevMyPosRef.current = null;
       }
+      myMotionRef.current = null;
       if (accuracyCircleRef.current) {
         accuracyCircleRef.current.remove();
         accuracyCircleRef.current = null;
@@ -645,10 +720,24 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
     }
 
     const map = mapInstanceRef.current;
-    const pos: L.LatLngTuple = [myLocation.lat, myLocation.lon];
+    const heading = myLocation.heading !== null && myLocation.heading !== undefined ? myLocation.heading : null;
+    const nowMs = Date.now();
+    const myMotion = upsertRiderMotionState(
+      myMotionRef.current || undefined,
+      {
+        lat: myLocation.lat,
+        lon: myLocation.lon,
+        speedKmh: myLocation.speedKmh,
+        bearing: heading,
+        isMoving: myLocation.speedKmh >= 4,
+        isStale: false,
+      },
+      nowMs
+    );
+    myMotionRef.current = myMotion;
+    const pos: L.LatLngTuple = [myMotion.displayLat, myMotion.displayLon];
     const initial = myRiderName ? myRiderName.trim().charAt(0).toUpperCase() : 'R';
     const color = sanitizeHexColor(myColor, '#00f0ff');
-    const heading = myLocation.heading !== null && myLocation.heading !== undefined ? myLocation.heading : null;
 
     // Counter-rotation so text & initials stay 100% horizontal and upright at all times
     const counterRotation = -targetMapRotation;
@@ -773,10 +862,11 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
         const dLon = (offsetMeters / (111320 * cosLat)) * Math.sin(rad);
         map.panTo([myLocation.lat + dLat, myLocation.lon + dLon], { animate: true, duration: 0.5 });
       } else {
-        map.panTo(pos, { animate: true, duration: 0.5 });
+        map.panTo([myLocation.lat, myLocation.lon], { animate: true, duration: 0.5 });
       }
     }
-  }, [myLocation, myRiderName, myColor, selectedRiderId, isHost, orientationMode]);
+    scheduleMotionAnimation();
+  }, [myLocation, myRiderName, myColor, selectedRiderId, isHost, orientationMode, scheduleMotionAnimation]);
 
   // ─── Update Member Markers (Optimized Delta Cache, Lag-Free) ───
   useEffect(() => {
@@ -792,13 +882,14 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
         marker.remove();
         memberMarkersRef.current.delete(id);
         memberCacheRef.current.delete(id);
+        memberMotionRef.current.delete(id);
       }
     });
 
+    const nowMs = Date.now();
     // Add or update markers for connected members
     visibleMembers.forEach(m => {
       if (!m.location) return;
-      const pos: L.LatLngTuple = [m.location.lat, m.location.lon];
       const safeName = (m.name || 'Rider').trim() || 'Rider';
       const initial = safeName.charAt(0).toUpperCase() || 'R';
       const color = sanitizeHexColor(m.color, '#ffe600');
@@ -808,6 +899,21 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
       const isOnline = m.isOnline !== false;
       const isStale = Boolean(m.isStale);
       const statusTag = !isOnline ? 'OFFLINE' : isStale ? 'STALE' : isStopped ? 'STOP' : speed;
+
+      const motion = upsertRiderMotionState(
+        memberMotionRef.current.get(m.riderId),
+        {
+          lat: m.location.lat,
+          lon: m.location.lon,
+          speedKmh: m.location.speedKmh,
+          bearing: bearing ?? null,
+          isMoving: !isStopped && isOnline,
+          isStale,
+        },
+        nowMs
+      );
+      memberMotionRef.current.set(m.riderId, motion);
+      const pos: L.LatLngTuple = [motion.displayLat, motion.displayLon];
 
       const prev = memberCacheRef.current.get(m.riderId);
 
@@ -939,7 +1045,8 @@ export const CrewLiveMap: React.FC<CrewLiveMapProps> = ({
         });
       }
     });
-  }, [members, isOnRadar, orientationMode, myHeading]);
+    scheduleMotionAnimation();
+  }, [members, isOnRadar, orientationMode, myHeading, scheduleMotionAnimation]);
 
   // SOS Marker (Crisp solid alert marker)
   useEffect(() => {

@@ -18,6 +18,7 @@ import {
   SquadCryptoContext,
 } from './crewCrypto';
 import { resetConvoyWatchdog } from './convoyWatchdog';
+import { getAdaptiveBroadcastIntervalMs, getBearingDeltaDeg } from './crewMap/crewMotion';
 import { playVoiceBlastAudio, isValidVoiceBlastPayload } from '../../platform/voiceBlast';
 import { RiderCallout, CalloutPreset, playCalloutAlert } from '../../platform/callouts';
 import { speakAlert } from '../../platform/tts';
@@ -399,6 +400,8 @@ export function useGroupRide() {
   const heartbeatIntervalRef = useRef<any>(null);
   const notificationTimeoutRef = useRef<any>(null);
   const lastLocationBroadcastTimeRef = useRef<number>(0);
+  const lastBroadcastCoordsRef = useRef<{ lat: number; lon: number } | null>(null);
+  const lastBroadcastBearingRef = useRef<number | null>(null);
   const lastDistanceRecalcRef = useRef<number>(0);
   const lastDistanceCoordsRef = useRef<{ lat: number; lon: number } | null>(null);
 
@@ -1064,11 +1067,18 @@ export function useGroupRide() {
 
     if (!isOnRadarRef.current) return;
 
-    // Rate-limit position broadcasts to 1500ms to preserve mobile battery and avoid public broker burst-disconnects
-    if (now - lastLocationBroadcastTimeRef.current < 1500) {
+    // Adaptive broadcast rate: 1000ms while fast/cornering, 1500ms cruising, 3000ms parked
+    const movedSinceLastSend = lastBroadcastCoordsRef.current
+      ? haversineDistance(lastBroadcastCoordsRef.current.lat, lastBroadcastCoordsRef.current.lon, lat, lon)
+      : 100;
+    const bearingDelta = getBearingDeltaDeg(lastBroadcastBearingRef.current, bearing);
+    const minIntervalMs = getAdaptiveBroadcastIntervalMs(speedKmh, movedSinceLastSend, bearingDelta);
+    if (now - lastLocationBroadcastTimeRef.current < minIntervalMs) {
       return;
     }
     lastLocationBroadcastTimeRef.current = now;
+    lastBroadcastCoordsRef.current = { lat, lon };
+    lastBroadcastBearingRef.current = bearing;
 
     // Broadcast immediately upon GPS position fix
     broadcastPayload(buildSelfPresenceMessage(now, { lat, lon, speedKmh, bearing, leanAngle }));

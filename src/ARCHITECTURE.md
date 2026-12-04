@@ -23,7 +23,7 @@ Every file in `src/` belongs to a single domain folder so active features and de
   - `gyro3d.ts` — Auto-orienting 3D gravity/gyro lean math and GPS centrifugal blend
   - `crashDetection.ts` — Multi-axis G-force + post-impact speed/GNSS-dropout crash detector
 - `src/features/crew/` — **Live Crew Radar & Convoy Comms**
-  - `CrewDashboard.tsx`, `CrewLiveMap.tsx`, `crewMap/` — Live Leaflet squad map, follow camera, & overlays
+  - `CrewDashboard.tsx`, `CrewLiveMap.tsx`, `crewMap/` — Live Leaflet squad map, follow camera, dead-reckoning interpolation (`crewMotion.ts`), & overlays
   - `TopMapCapsule.tsx`, `ConvoyBottomStrip.tsx`, `AppDrawer.tsx`, `CalloutBanner.tsx`, `VoiceBlastPtt.tsx`
   - `useGroupRide.ts` — Encrypted MQTT squad presence, SOS broadcast, regroup beacons, & PTT sync
   - `mqttClient.ts`, `crewCrypto.ts`, `convoyWatchdog.ts` — Zero-dep WSS MQTT client, AES-GCM room crypto, straggler watchdog
